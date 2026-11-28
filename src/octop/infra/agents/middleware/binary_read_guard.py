@@ -11,6 +11,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
+from octop_harness.middleware.media_offload import DEFAULT_MEDIA_OFFLOAD_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -93,9 +94,20 @@ def _is_inbound_attachment(path: str) -> bool:
     return normalized.startswith("inbound/") or "/inbound/" in normalized
 
 
+def _is_offload_cache_path(path: str) -> bool:
+    normalized = path.replace("\\", "/").lstrip("/")
+    marker = f"/{DEFAULT_MEDIA_OFFLOAD_DIR}/"
+    return normalized.startswith(f"{DEFAULT_MEDIA_OFFLOAD_DIR}/") or marker in f"/{normalized}"
+
+
 def read_file_block_reason(path: str, *, media_type: str = "") -> str | None:
     """Return a rejection message when *path* must not be read via ``read_file``."""
     if not path:
+        return None
+    # MediaOffloadMiddleware replaces an inline image with a placeholder that
+    # says "use read_file to retrieve bytes"; read_file then returns an image
+    # block. Blocking the cache strands the image after the first model call.
+    if _is_offload_cache_path(path):
         return None
     normalized_media_type = media_type.split(";", 1)[0].strip().lower()
     if normalized_media_type in _BINARY_MEDIA_TYPES or normalized_media_type.startswith(

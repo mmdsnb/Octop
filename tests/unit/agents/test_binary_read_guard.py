@@ -94,6 +94,42 @@ def test_workspace_path_accepts_inbound_prefix() -> None:
     assert _workspace_path("inbound/1793159656_iron-man.pptx") == "inbound/1793159656_iron-man.pptx"
 
 
+def test_allows_media_offload_cache_image() -> None:
+    assert read_file_block_reason(".media-cache/6b240af5edc1.png", media_type="image/png") is None
+
+
+def test_allows_absolute_media_offload_cache_image() -> None:
+    assert (
+        read_file_block_reason("/data/.octop/agents/Q66Y28/.media-cache/6b240af5edc1.png") is None
+    )
+
+
+def test_still_blocks_screenshot_outside_offload_cache() -> None:
+    reason = read_file_block_reason("/data/.octop-browser/screenshots/octop-1795889723629.png")
+    assert reason is not None
+    assert "binary file" in reason
+
+
+@pytest.mark.asyncio
+async def test_offload_cache_read_reaches_read_file() -> None:
+    request = ToolCallRequest(
+        tool_call={
+            "name": "read_file",
+            "args": {"file_path": ".media-cache/6b240af5edc1.png"},
+            "id": "call-1",
+        },
+        tool=None,
+        state={},
+        runtime=None,  # type: ignore[arg-type]
+    )
+    handler = AsyncMock(return_value="ok")
+
+    result = await BinaryReadGuardMiddleware().awrap_tool_call(request, handler)
+
+    assert result == "ok"
+    handler.assert_awaited_once()
+
+
 def test_workspace_path_strips_virtual_prefix() -> None:
     assert (
         _workspace_path("/.octop/workspaces/C10WX7/inbound/1793159656_iron-man.pptx")

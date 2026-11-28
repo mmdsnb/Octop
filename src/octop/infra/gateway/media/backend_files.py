@@ -30,7 +30,10 @@ from typing import TYPE_CHECKING
 
 from octop.infra.gateway.media.attachment_hints import is_preview_media_type
 from octop.infra.gateway.media.constants import OUTBOUND_DIR
-from octop.infra.utils.browser_media import legacy_harness_screenshots_dir
+from octop.infra.utils.browser_media import (
+    legacy_harness_screenshots_dir,
+    octop_browser_screenshots_dir,
+)
 from octop.infra.utils.paths import PathLayout
 
 if TYPE_CHECKING:
@@ -241,11 +244,15 @@ def _abs_path_allowed(abs_path: str, *, workspace: Path) -> bool:
         return True
     except ValueError:
         pass
-    try:
-        resolved.relative_to(legacy_harness_screenshots_dir().resolve())
-        return True
-    except ValueError:
-        return False
+    for shots_dir in (legacy_harness_screenshots_dir(), octop_browser_screenshots_dir()):
+        if shots_dir is None:
+            continue
+        try:
+            resolved.relative_to(shots_dir.resolve())
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 _DENIED_HOST_DOWNLOAD_PREFIXES = (

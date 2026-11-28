@@ -56,6 +56,29 @@ async def test_resolve_preview_from_outbound_screenshots() -> None:
 
 
 @pytest.mark.asyncio
+async def test_resolve_preview_from_octop_browser_screenshots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from octop_browser.settings import settings as browser_settings
+
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as shots:
+        png = Path(shots) / "octop-shot.png"
+        png.write_bytes(b"\x89PNG\r\n")
+        monkeypatch.setattr(browser_settings, "screenshots_dir", Path(shots))
+        backend = LocalShellBackend(root_dir="/", virtual_mode=True)
+        workspace = BackendWorkspace(backend, ws)
+        payload = await resolve_preview_payload(
+            source=png.as_uri(),
+            workspace=workspace,
+            mime_hint="image/png",
+        )
+        assert payload is not None
+        data, mime = payload
+        assert data == b"\x89PNG\r\n"
+        assert mime == "image/png"
+
+
+@pytest.mark.asyncio
 async def test_resolve_preview_from_tmp_screenshot() -> None:
     with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
         png = Path(ext_dir) / f"orca-test-preview-{time.time_ns()}.png"

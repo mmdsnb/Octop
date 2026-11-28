@@ -152,3 +152,12 @@ def harness_settings_for_screenshots_dir(screenshots_dir: Path) -> Any | None:
 
 def legacy_harness_screenshots_dir() -> Path:
     return Path.home() / ".harness-browser" / "screenshots"
+
+
+def octop_browser_screenshots_dir() -> Path | None:
+    """Current octop-browser screenshot root, or ``None`` when it is unavailable."""
+    try:
+        from octop_browser.settings import settings as hb_settings  # noqa: PLC0415
+    except ImportError:
+        return None
+    return Path(hb_settings.screenshots_dir)

@@ -5056,7 +5056,7 @@ class AgentManager:
             TeamFileTargetMiddleware(agent_id=row.agent_id, lookup=self.get_agent),
             KnowledgeSearchHintMiddleware(),
             BrowserProfileMiddleware(),
-            BinaryReadGuardMiddleware(),
+            BinaryReadGuardMiddleware(workspace_dir=ws.workspace_dir),
             *(() if harness_handles_mcp_tool_errors() else (McpOutputSchemaMiddleware(),)),
             WorkspaceImageMaterializeMiddleware(workspace=ws),
             ThreadArtifactsMiddleware(

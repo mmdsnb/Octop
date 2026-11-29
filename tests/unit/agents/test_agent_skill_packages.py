@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -37,8 +38,6 @@ async def test_persist_skill_package_ids_hot_syncs_without_reload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mounting packages must hot-sync skills_dir — not tear down the agent."""
-    from unittest.mock import MagicMock
-
     agent_id = "AGENT01"
     package_id = "PACK01"
     manager._repos.agent_repo.create(agent_id=agent_id, user_id=None, name="agent")
@@ -65,6 +64,119 @@ async def test_persist_skill_package_ids_hot_syncs_without_reload(
     fake_agent.reload_subagents.assert_called_once_with()
     assert scheduled == []
     assert agent_id not in manager._reload_dirty
+
+
+@pytest.mark.asyncio
+async def test_persist_skill_package_ids_clears_cached_thread_catalogs(
+    manager: AgentManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing threads must rescan skills after the mount set changes."""
+    from types import SimpleNamespace
+
+    agent_id = "AGENT01"
+    package_id = "PACK01"
+    manager._repos.agent_repo.create(agent_id=agent_id, user_id=None, name="agent")
+    manager._repos.skill_package_repo.create(
+        id=package_id,
+        name="Package",
+        created_by="1",
+    )
+    monkeypatch.setattr(
+        manager._repos.thread_repo,
+        "list_ids_for_agent",
+        lambda _agent_id: ["thr_1", "thr_2"],
+    )
+
+    updates: list[tuple[str, dict]] = []
+
+    class _Graph:
+        async def aget_state(self, config: object) -> SimpleNamespace:
+            return SimpleNamespace(values={"skills_metadata": [{"name": "old"}]})
+
+        async def aupdate_state(self, config: dict, values: dict) -> None:
+            updates.append((config["configurable"]["thread_id"], values))
+
+    fake_agent = SimpleNamespace(
+        config=SimpleNamespace(skills_dir=None),
+        graph=_Graph(),
+        reload_subagents=lambda: None,
+    )
+    fake_hm = MagicMock()
+    fake_hm.get_agent.return_value = SimpleNamespace(agent=fake_agent)
+    manager._harness_manager = fake_hm
+
+    await manager.persist_skill_package_ids(agent_id, [package_id])
+
+    assert updates == [
+        ("thr_1", {"skills_metadata": None}),
+        ("thr_2", {"skills_metadata": None}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reset_thread_skill_catalogs_skips_loaded_empty_catalog(
+    manager: AgentManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A thread that never loaded a catalog needs no checkpoint write."""
+    from types import SimpleNamespace
+
+    manager._repos.agent_repo.create(agent_id="AGENT01", user_id=None, name="agent")
+    monkeypatch.setattr(
+        manager._repos.thread_repo,
+        "list_ids_for_agent",
+        lambda _agent_id: ["thr_1"],
+    )
+
+    class _Graph:
+        async def aget_state(self, config: object) -> SimpleNamespace:
+            return SimpleNamespace(values={})
+
+        async def aupdate_state(self, config: object, values: object) -> None:
+            raise AssertionError("must not write without a cached catalog")
+
+    agent = SimpleNamespace(graph=_Graph())
+    fake_hm = MagicMock()
+    fake_hm.get_agent.return_value = SimpleNamespace(agent=agent)
+    manager._harness_manager = fake_hm
+
+    assert await manager.reset_thread_skill_catalogs("AGENT01") == 0
+
+
+@pytest.mark.asyncio
+async def test_reset_thread_skill_catalogs_skips_thread_with_turn_in_progress(
+    manager: AgentManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never write state into a thread while its turn is still streaming."""
+    from types import SimpleNamespace
+
+    manager._repos.agent_repo.create(agent_id="AGENT01", user_id=None, name="agent")
+    monkeypatch.setattr(
+        manager._repos.thread_repo,
+        "list_ids_for_agent",
+        lambda _agent_id: ["thr_busy"],
+    )
+
+    class _Graph:
+        async def aget_state(self, config: object) -> SimpleNamespace:
+            raise AssertionError("must not touch a busy thread's state")
+
+        async def aupdate_state(self, config: object, values: object) -> None:
+            raise AssertionError("must not touch a busy thread's state")
+
+    agent = SimpleNamespace(graph=_Graph())
+    fake_hm = MagicMock()
+    fake_hm.get_agent.return_value = SimpleNamespace(agent=agent)
+    manager._harness_manager = fake_hm
+
+    lock = manager._thread_execution_lock("AGENT01", "thr_busy")
+    await lock.acquire()
+    try:
+        assert await manager.reset_thread_skill_catalogs("AGENT01") == 0
+    finally:
+        lock.release()
 
 
 @pytest.mark.asyncio

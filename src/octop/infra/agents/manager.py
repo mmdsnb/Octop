@@ -3596,6 +3596,7 @@ class AgentManager:
             if fresh is not None:
                 self._link_managed_skill_packages(fresh)
         self.sync_skill_package_dirs(agent_id)
+        await self.reset_thread_skill_catalogs(agent_id)
 
     def _link_managed_skill_packages(self, row: AgentRow) -> None:
         """Point the runner's skills directory at the selected packages."""
@@ -3653,6 +3654,63 @@ class AgentManager:
             init_graph = getattr(agent, "_init_graph", None)
             if callable(init_graph):
                 init_graph()
+
+    async def reset_thread_skill_catalogs(
+        self,
+        agent_id: str,
+        *,
+        agent: HarnessAgent | None = None,
+    ) -> int:
+        """Drop cached skill catalogs so each thread rescans ``skills_dir``.
+
+        The harness loads the skill catalog once per thread and keeps it in
+        checkpointed state, so updating ``skills_dir`` alone leaves existing
+        threads on the old list. Resetting to ``None`` makes the next turn
+        reload it.
+        """
+        if agent is None:
+            try:
+                agent = self.get_agent(agent_id)
+            except OctopError:
+                return 0
+        graph = getattr(agent, "graph", None)
+        aget_state = getattr(graph, "aget_state", None)
+        aupdate_state = getattr(graph, "aupdate_state", None)
+        if not callable(aget_state) or not callable(aupdate_state):
+            return 0
+        activity = getattr(agent, "checkpoint_activity", None)
+        reset = 0
+        for thread_id in self._repos.thread_repo.list_ids_for_agent(agent_id):
+            if self._thread_execution_lock(agent_id, thread_id).locked():
+                # Writing state mid-turn can fork the run's checkpoint chain.
+                logger.info(
+                    "Skipped skill catalog reset for thread %s: turn in progress",
+                    thread_id,
+                )
+                continue
+            config = {"configurable": {"thread_id": thread_id}}
+            try:
+                lease = activity(thread_id) if callable(activity) else nullcontext()
+                async with lease:
+                    snapshot = await aget_state(config)
+                    values = getattr(snapshot, "values", None) or {}
+                    if values.get("skills_metadata") is None:
+                        continue
+                    await aupdate_state(config, {"skills_metadata": None})
+                    reset += 1
+            except Exception:
+                logger.warning(
+                    "Failed to reset skill catalog for thread %s",
+                    thread_id,
+                    exc_info=True,
+                )
+        if reset:
+            logger.info(
+                "Reset skill catalogs for %d thread(s) of agent %s",
+                reset,
+                agent_id,
+            )
+        return reset
 
     def validate_skill_package_ids(self, package_ids: list[str]) -> list[str]:
         """Normalize package ids and ensure each package still exists."""
@@ -3851,6 +3909,7 @@ class AgentManager:
             if package_id not in skill_package_ids_list(self.get_config(row.agent_id)):
                 continue
             self.sync_skill_package_dirs(row.agent_id)
+            await self.reset_thread_skill_catalogs(row.agent_id)
 
     async def strip_skill_package_id(self, package_id: str) -> None:
         """Remove a deleted package id from every agent and hot-sync running agents."""
@@ -3866,6 +3925,7 @@ class AgentManager:
                 config_json=dumps_config(cfg),
             )
             self.sync_skill_package_dirs(row.agent_id)
+            await self.reset_thread_skill_catalogs(row.agent_id)
 
     def resolve_context_max_tokens(self, agent_id: str, *, fallback: int = 128_000) -> int:
         """Return the configured context cap for *agent_id* (``max_input_length``)."""
@@ -4256,6 +4316,10 @@ class AgentManager:
                 self._mark_bootstrap_graph_refresh_pending(agent_id, agent)
 
             agent.on_bootstrap_complete = _on_bootstrap_complete
+        if not team_host:
+            # Starting or reloading may change skills_dir; existing threads
+            # would otherwise keep their checkpointed catalog.
+            await self.reset_thread_skill_catalogs(row.agent_id, agent=agent)
 
     def _mark_bootstrap_graph_refresh_pending(self, agent_id: str, agent: HarnessAgent) -> None:
         """Record DB-backed config updates; graph rebuild runs on the next turn."""

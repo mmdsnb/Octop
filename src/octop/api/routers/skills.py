@@ -438,6 +438,8 @@ async def copy_skill_package_to_workspace(
     if disabled.intersection(copied_identity_keys):
         disabled.difference_update(copied_identity_keys)
         await _persist_disabled(server, agent_id, disabled)
+    if copied and server.app_runtime is not None:
+        await server.app_runtime.agent_registry.reset_thread_skill_catalogs(agent_id)
     if server.services is not None:
         server.services.audit_repo.write(
             actor=user.username,

@@ -107,6 +107,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libglib2.0-0 \
         curl \
         git \
+        patch \
         postgresql-client \
         ripgrep \
     && rm -rf /var/lib/apt/lists/*
@@ -155,6 +156,7 @@ COPY --from=frontend-builder /build/src/octop/dashboard/ ./src/octop/dashboard/
 COPY .env.example ./
 COPY deploy/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY deploy/docker/bake-desktop.sh /usr/local/bin/bake-desktop.sh
+COPY deploy/docker/patches/ ./deploy/docker/patches/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/bake-desktop.sh
 
 # pynput 在 import 时会连接 X。full 的无头构建只确认包已安装，不加载后端。
@@ -179,6 +181,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
          apt-get purge -y --auto-remove build-essential; \
        fi \
     && rm -rf /var/lib/apt/lists/* /tmp/*
+
+# 本地补丁：给 octop-browser / octop-harness 增加 browser_use 的 upload action
+# （CDP DOM.setFileInputFiles，绕开 file:// / 混合内容 / base64 注入）。补丁打在
+# uv.lock 锁定的依赖版本上；升级 octop-browser/octop-harness 时需重新核对补丁。
+RUN SP="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+    && patch -p1 -d "$SP" < ./deploy/docker/patches/browser-upload.patch \
+    && .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS"
 
 # full 只装桌面包，不启动 Xvnc。lite 写明未捆绑桌面和浏览器。
 ARG OCTOP_IMAGE_VARIANT=full

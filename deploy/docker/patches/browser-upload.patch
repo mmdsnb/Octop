@@ -1,0 +1,154 @@
+diff -ruN orig/octop_browser/actions/interact.py new/octop_browser/actions/interact.py
+--- a/octop_browser/actions/interact.py	2026-11-30 15:08:41.361640821 +0800
++++ b/octop_browser/actions/interact.py	2026-11-30 15:08:56.227562943 +0800
+@@ -271,3 +271,49 @@
+     return ToolResult(
+         success=True, content=f"Selected {value}", metrics=_metrics("select", start)
+     )
++
++
++async def set_input_files(
++    client: CDPClient,
++    ref_cache: RefCache,
++    files: list[str] | str,
++    ref: str | None = None,
++    selector: str | None = None,
++) -> ToolResult:
++    """Attach local files to an ``<input type=file>`` via CDP.
++
++    Uses ``DOM.setFileInputFiles`` so the bytes never pass through page JS:
++    no ``file://`` fetch, no mixed-content block, no base64 round-trip. The
++    paths must be readable by the Chrome process (same host/container).
++    """
++    start = time.monotonic()
++    if isinstance(files, str):
++        files = [files]
++    paths = [str(f) for f in files if str(f).strip()]
++    if not paths:
++        raise ValueError("files must be a non-empty list of local file paths")
++    if ref is not None:
++        node_id = ref_cache.lookup(ref)
++        if node_id is None:
++            raise CDPSessionError(f"Ref '{ref}' not found. Call dom_tree() first.")
++        desc = f"ref={ref}"
++    elif selector is not None:
++        doc = await client.send("DOM.getDocument", {"depth": 0})
++        root_id = doc["root"]["nodeId"]
++        found = await client.send(
++            "DOM.querySelector", {"nodeId": root_id, "selector": selector}
++        )
++        node_id = found.get("nodeId", 0)
++        if not node_id:
++            raise CDPSessionError(f"Selector '{selector}' matched no elements.")
++        desc = f"selector={selector}"
++    else:
++        raise ValueError("Must provide ref or selector for the file input")
++    await client.send(
++        "DOM.setFileInputFiles", {"files": paths, "nodeId": node_id}
++    )
++    return ToolResult(
++        success=True,
++        content=f"Set {len(paths)} file(s) on input {desc}: {', '.join(paths)}",
++        metrics=_metrics("set_input_files", start),
++    )
+diff -ruN orig/octop_browser/session.py new/octop_browser/session.py
+--- a/octop_browser/session.py	2026-11-30 15:08:41.362640816 +0800
++++ b/octop_browser/session.py	2026-11-30 15:09:09.584492676 +0800
+@@ -459,6 +459,26 @@
+         await self._record(result)
+         return result
+ 
++    async def set_input_files(
++        self,
++        files: list[str] | str,
++        ref: str | None = None,
++        selector: str | None = None,
++    ) -> ToolResult:
++        await self._fire(
++            "before_action",
++            {"action": "set_input_files", "params": {"ref": ref, "selector": selector}},
++        )
++        result = await interact.set_input_files(
++            self._internal.client,
++            self._internal.ref_cache,
++            files=files,
++            ref=ref,
++            selector=selector,
++        )
++        await self._record(result)
++        return result
++
+     async def scroll(self, direction: str = "down", amount: int = 300) -> ToolResult:
+         await self._fire("before_action", {"action": "scroll", "params": {}})
+         result = await interact.scroll(
+diff -ruN orig/octop_browser/tool_interface.py new/octop_browser/tool_interface.py
+--- a/octop_browser/tool_interface.py	2026-11-30 15:08:41.363640811 +0800
++++ b/octop_browser/tool_interface.py	2026-11-30 15:09:17.999448269 +0800
+@@ -28,6 +28,7 @@
+         "press",
+         "wait",
+         "select",
++        "set_input_files",
+         "scroll",
+         "hover",
+         "eval_js",
+diff -ruN orig/octop_harness/builtin/tools/browser_use.py new/octop_harness/builtin/tools/browser_use.py
+--- a/octop_harness/builtin/tools/browser_use.py	2026-11-30 15:08:41.365640800 +0800
++++ b/octop_harness/builtin/tools/browser_use.py	2026-11-30 15:10:13.009155456 +0800
+@@ -340,6 +340,8 @@
+     "scroll_up": "scroll",
+     # Docs sometimes say "start" to bootstrap Chrome — list_tabs lazily opens a session.
+     "start": "list_tabs",
++    "upload": "set_input_files",
++    "set_files": "set_input_files",
+ }
+ 
+ 
+@@ -387,6 +389,11 @@
+         return "eval_js requires `expression` JavaScript to run."
+     if action in ("switch_tab", "close_tab") and not kwargs.get("tab_id"):
+         return f"{action} requires `tab_id` from list_tabs."
++    if action == "set_input_files":
++        if not kwargs.get("files"):
++            return "upload requires `files` — a non-empty list of local file paths readable by the browser."
++        if not kwargs.get("ref") and not kwargs.get("selector"):
++            return "upload requires `ref` (from dom_tree) or `selector` identifying the <input type=file>."
+     return None
+ 
+ 
+@@ -451,6 +458,13 @@
+     query: Annotated[str, Field(default="", description="Alias for url when opening a page.")] = "",
+     link: Annotated[str, Field(default="", description="Alias for url.")] = "",
+     address: Annotated[str, Field(default="", description="Alias for url.")] = "",
++    files: Annotated[
++        list[str] | None,
++        Field(
++            default=None,
++            description="For upload/set_input_files: local file paths (readable by the browser) to attach to the file input.",
++        ),
++    ] = None,
+ ) -> str | list[dict[str, Any]]:
+     """Drive a Chrome browser via the Chrome DevTools Protocol.
+ 
+@@ -479,6 +493,13 @@
+     - ``"scroll"`` (aliases: ``"scroll_down"``, ``"scroll_up"``) -- scroll the page;
+       ``direction`` is ``"up"`` or ``"down"``, ``amount`` is pixels.
+     - ``"hover"`` -- hover over the element identified by ``ref``.
++    - ``"upload"`` (alias: ``"set_input_files"``) -- attach local files to an
++      ``<input type=file>`` identified by ``ref`` or ``selector``. Pass
++      ``files`` as a list of absolute paths readable by the browser (same
++      host/container). Driven by CDP ``DOM.setFileInputFiles``, so the bytes
++      never go through page JS -- no ``file://`` fetch, mixed-content block,
++      or base64 round-trip. Use this to upload local images/documents to a
++      web form instead of injecting base64 via ``eval_js``.
+     - ``"screenshot"`` (alias: ``"snapshot"``) -- capture the current page. Returns a multimodal
+       block list (image + summary text) so vision-capable models see the
+       PNG inline. ``full_page=True`` captures beyond the viewport (use
+@@ -537,6 +558,7 @@
+         "crop": crop,
+         "path": path,
+         "kill": kill,
++        "files": files,
+     }
+     kwargs = _kwargs_from_candidates(candidates)
+ 

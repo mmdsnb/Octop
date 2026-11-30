@@ -11,9 +11,6 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
-from octop_harness.middleware.media_offload import DEFAULT_MEDIA_OFFLOAD_DIR
-
-from octop.infra.gateway.media.backend_files import _abs_path_allowed, file_url_to_abs_path
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +34,6 @@ _BLOCKED_EXTENSIONS = frozenset(
         ".jpeg",
         ".png",
     }
-)
-# ``read_file`` returns an image block for these, never raw bytes, so the
-# guard's "bytes pasted into context" rationale does not apply to them.
-_IMAGE_EXTENSIONS = frozenset(
-    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff"}
 )
 _BINARY_MEDIA_TYPES = frozenset(
     {
@@ -101,48 +93,11 @@ def _is_inbound_attachment(path: str) -> bool:
     return normalized.startswith("inbound/") or "/inbound/" in normalized
 
 
-def _is_offload_cache_path(path: str) -> bool:
-    normalized = path.replace("\\", "/").lstrip("/")
-    marker = f"/{DEFAULT_MEDIA_OFFLOAD_DIR}/"
-    return normalized.startswith(f"{DEFAULT_MEDIA_OFFLOAD_DIR}/") or marker in f"/{normalized}"
-
-
-def _is_image(path: str, media_type: str) -> bool:
-    return media_type.startswith("image/") or _extension(path) in _IMAGE_EXTENSIONS
-
-
-def _image_read_allowed(path: str, *, workspace_dir: Path) -> bool:
-    """Same allowlist the dashboard preview uses: workspace, OS temp, screenshots."""
-    raw = path.strip()
-    if raw.startswith("file://"):
-        raw = file_url_to_abs_path(raw)
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = workspace_dir / candidate
-    return _abs_path_allowed(str(candidate), workspace=workspace_dir)
-
-
-def read_file_block_reason(
-    path: str,
-    *,
-    media_type: str = "",
-    workspace_dir: Path | None = None,
-) -> str | None:
+def read_file_block_reason(path: str, *, media_type: str = "") -> str | None:
     """Return a rejection message when *path* must not be read via ``read_file``."""
     if not path:
         return None
-    # MediaOffloadMiddleware replaces an inline image with a placeholder that
-    # says "use read_file to retrieve bytes"; read_file then returns an image
-    # block. Blocking the cache strands the image after the first model call.
-    if _is_offload_cache_path(path):
-        return None
     normalized_media_type = media_type.split(";", 1)[0].strip().lower()
-    if (
-        workspace_dir is not None
-        and _is_image(path, normalized_media_type)
-        and _image_read_allowed(path, workspace_dir=workspace_dir)
-    ):
-        return None
     if normalized_media_type in _BINARY_MEDIA_TYPES or normalized_media_type.startswith(
         ("image/", "audio/", "video/")
     ):
@@ -211,14 +166,7 @@ def _attachment_media_type(request: ToolCallRequest, path: str) -> str:
 
 
 class BinaryReadGuardMiddleware(AgentMiddleware[Any, Any]):
-    """Reject read_file on binaries that would paste raw bytes into context.
-
-    Images inside the preview allowlist pass: ``read_file`` returns an image
-    block for them, which is how offloaded media is meant to be recovered.
-    """
-
-    def __init__(self, *, workspace_dir: Path | None = None) -> None:
-        self._workspace_dir = workspace_dir
+    """Reject read_file on PDF/Office inbound attachments before bytes hit context."""
 
     async def awrap_tool_call(
         self,
@@ -234,11 +182,7 @@ class BinaryReadGuardMiddleware(AgentMiddleware[Any, Any]):
         if not isinstance(params, dict):
             params = {}
         path = _read_file_path_from_args(params)
-        reason = read_file_block_reason(
-            path,
-            media_type=_attachment_media_type(request, path),
-            workspace_dir=self._workspace_dir,
-        )
+        reason = read_file_block_reason(path, media_type=_attachment_media_type(request, path))
         if reason is None:
             return await handler(request)
 

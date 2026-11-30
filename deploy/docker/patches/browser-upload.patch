@@ -116,6 +116,15 @@ diff -ruN orig/octop_harness/builtin/tools/browser_use.py new/octop_harness/buil
      return None
  
  
+@@ -412,7 +412,7 @@
+ 
+ @tool
+ async def browser_use(
+-    action: Annotated[str, Field(description="Browser action, e.g. navigate, screenshot, dom_tree, click.")],
++    action: Annotated[str, Field(description="Browser action, e.g. navigate, screenshot, dom_tree, click, upload.")],
+     *,
+     profile: Annotated[
+         str,
 @@ -451,6 +458,13 @@
      query: Annotated[str, Field(default="", description="Alias for url when opening a page.")] = "",
      link: Annotated[str, Field(default="", description="Alias for url.")] = "",

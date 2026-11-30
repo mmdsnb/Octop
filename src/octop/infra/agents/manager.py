@@ -5006,23 +5006,40 @@ class AgentManager:
         if not team_host:
             knowledge_tools = build_knowledge_tools(KnowledgeToolServices(self))
 
+        def _agent_workspace_for(agent_id: str) -> Any:
+            # Prefer the running agent's workspace — authoritative for
+            # docker / ephemeral remote sandboxes; ws is the start-time
+            # fallback for the agent being configured here.
+            if self._harness_manager is not None:
+                with suppress(Exception):
+                    return self._harness_manager.get_agent(agent_id).agent.workspace
+            return ws if agent_id == row.agent_id else None
+
         mobile_tools: list[Any] = []
         if not team_host and self._config.capabilities.mobile.enabled:
             from octop.infra.control.mobile.tools import build_mobile_tools  # noqa: PLC0415
 
-            def _mobile_workspace_for(agent_id: str) -> Any:
-                # Prefer the running agent's workspace — authoritative for
-                # docker / ephemeral remote sandboxes; ws is the start-time
-                # fallback for the agent being configured here.
-                if self._harness_manager is not None:
-                    with suppress(Exception):
-                        return self._harness_manager.get_agent(agent_id).agent.workspace
-                return ws if agent_id == row.agent_id else None
-
             mobile_tools = build_mobile_tools(
                 self._config,
                 user_repo=self._repos.user_repo,
-                workspace_for=_mobile_workspace_for,
+                workspace_for=_agent_workspace_for,
+            )
+
+        image_tools: list[Any] = []
+        if not team_host:
+            from octop.infra.agents.tools.image_analysis import (  # noqa: PLC0415
+                ImageAnalysisServices,
+                build_image_analysis_tools,
+            )
+
+            image_tools = build_image_analysis_tools(
+                ImageAnalysisServices(
+                    agent_id=row.agent_id,
+                    workspace_for=_agent_workspace_for,
+                    provider_rows=self._repos.provider_repo.list_all,
+                    settings_get=self._repos.settings_repo.get,
+                    default_model_ref=self._providers.resolve_explicit_default_model(row, cfg),
+                )
             )
 
         from octop_harness.plugins import PluginRegistry, build_plugin_tools  # noqa: PLC0415
@@ -5069,7 +5086,7 @@ class AgentManager:
             plugin_tools,
             reserved={
                 str(getattr(t, "name", ""))
-                for t in [*(cron_tools or []), *knowledge_tools, *mobile_tools]
+                for t in [*(cron_tools or []), *knowledge_tools, *mobile_tools, *image_tools]
             },
         )
         self._plugin_tool_labels[row.agent_id] = {
@@ -5120,7 +5137,7 @@ class AgentManager:
             TeamFileTargetMiddleware(agent_id=row.agent_id, lookup=self.get_agent),
             KnowledgeSearchHintMiddleware(),
             BrowserProfileMiddleware(),
-            BinaryReadGuardMiddleware(workspace_dir=ws.workspace_dir),
+            BinaryReadGuardMiddleware(),
             *(() if harness_handles_mcp_tool_errors() else (McpOutputSchemaMiddleware(),)),
             WorkspaceImageMaterializeMiddleware(workspace=ws),
             ThreadArtifactsMiddleware(
@@ -5144,6 +5161,7 @@ class AgentManager:
             merged_tools.extend(cron_tools)
         merged_tools.extend(knowledge_tools)
         merged_tools.extend(mobile_tools)
+        merged_tools.extend(image_tools)
         merged_tools.extend(plugin_tools)
         merged_tools.extend(
             shared_memory_tools(row, self._repos.secret_repo, self._repos.agent_repo.get)

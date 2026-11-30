@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -96,42 +94,6 @@ def test_workspace_path_accepts_inbound_prefix() -> None:
     assert _workspace_path("inbound/1793159656_iron-man.pptx") == "inbound/1793159656_iron-man.pptx"
 
 
-def test_allows_media_offload_cache_image() -> None:
-    assert read_file_block_reason(".media-cache/6b240af5edc1.png", media_type="image/png") is None
-
-
-def test_allows_absolute_media_offload_cache_image() -> None:
-    assert (
-        read_file_block_reason("/data/.octop/agents/Q66Y28/.media-cache/6b240af5edc1.png") is None
-    )
-
-
-def test_still_blocks_screenshot_outside_offload_cache() -> None:
-    reason = read_file_block_reason("/data/.octop-browser/screenshots/octop-1795889723629.png")
-    assert reason is not None
-    assert "binary file" in reason
-
-
-@pytest.mark.asyncio
-async def test_offload_cache_read_reaches_read_file() -> None:
-    request = ToolCallRequest(
-        tool_call={
-            "name": "read_file",
-            "args": {"file_path": ".media-cache/6b240af5edc1.png"},
-            "id": "call-1",
-        },
-        tool=None,
-        state={},
-        runtime=None,  # type: ignore[arg-type]
-    )
-    handler = AsyncMock(return_value="ok")
-
-    result = await BinaryReadGuardMiddleware().awrap_tool_call(request, handler)
-
-    assert result == "ok"
-    handler.assert_awaited_once()
-
-
 def test_workspace_path_strips_virtual_prefix() -> None:
     assert (
         _workspace_path("/.octop/workspaces/C10WX7/inbound/1793159656_iron-man.pptx")
@@ -191,71 +153,3 @@ async def test_inbound_text_still_reaches_read_file() -> None:
 
     assert result == "ok"
     assert handler.await_args.args[0] is request
-
-
-def test_allows_image_inside_workspace(tmp_path: Path) -> None:
-    shot = tmp_path / "shot.png"
-    shot.write_bytes(b"IMG")
-    assert read_file_block_reason(str(shot), workspace_dir=tmp_path) is None
-    assert read_file_block_reason("shot.png", workspace_dir=tmp_path) is None
-
-
-def test_allows_image_in_os_temp(tmp_path: Path) -> None:
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
-        handle.write(b"IMG")
-        name = handle.name
-    try:
-        assert read_file_block_reason(name, workspace_dir=tmp_path) is None
-    finally:
-        Path(name).unlink(missing_ok=True)
-
-
-def test_allows_browser_screenshot_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from octop_browser.settings import settings as browser_settings
-
-    shots = tmp_path / "shots"
-    shots.mkdir()
-    png = shots / "octop-1.png"
-    png.write_bytes(b"IMG")
-    monkeypatch.setattr(browser_settings, "screenshots_dir", shots)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    assert read_file_block_reason(str(png), workspace_dir=workspace) is None
-
-
-def test_blocks_image_outside_allowlist(tmp_path: Path) -> None:
-    reason = read_file_block_reason("/home/freedom/not-allowed.png", workspace_dir=tmp_path)
-    assert reason is not None
-    assert "binary file" in reason
-
-
-def test_blocks_pdf_inside_workspace(tmp_path: Path) -> None:
-    doc = tmp_path / "report.pdf"
-    doc.write_bytes(b"%PDF")
-    assert read_file_block_reason(str(doc), workspace_dir=tmp_path) is not None
-
-
-def test_image_still_blocked_without_workspace(tmp_path: Path) -> None:
-    shot = tmp_path / "shot.png"
-    shot.write_bytes(b"IMG")
-    assert read_file_block_reason(str(shot)) is not None
-
-
-@pytest.mark.asyncio
-async def test_workspace_image_reaches_read_file(tmp_path: Path) -> None:
-    shot = tmp_path / "shot.png"
-    shot.write_bytes(b"IMG")
-    request = ToolCallRequest(
-        tool_call={"name": "read_file", "args": {"file_path": str(shot)}, "id": "call-1"},
-        tool=None,
-        state={},
-        runtime=None,  # type: ignore[arg-type]
-    )
-    handler = AsyncMock(return_value="ok")
-
-    result = await BinaryReadGuardMiddleware(workspace_dir=tmp_path).awrap_tool_call(
-        request, handler
-    )
-
-    assert result == "ok"
-    handler.assert_awaited_once()

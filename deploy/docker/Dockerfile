@@ -185,9 +185,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 本地补丁：给 octop-browser / octop-harness 增加 browser_use 的 upload action
 # （CDP DOM.setFileInputFiles，绕开 file:// / 混合内容 / base64 注入）。补丁打在
 # uv.lock 锁定的依赖版本上；升级 octop-browser/octop-harness 时需重新核对补丁。
+# analyze-image-harness：把 analyze_image 列入常驻工具，并把图片 offload 占位符
+# 的指引从 read_file 改成 analyze_image（二进制守卫会拦 read_file 读图）。
 RUN SP="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
     && patch -p1 -d "$SP" < ./deploy/docker/patches/browser-upload.patch \
-    && .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS"
+    && patch -p1 -d "$SP" < ./deploy/docker/patches/analyze-image-harness.patch \
+    && .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS" \
+    && .venv/bin/python -c "from octop_harness.middleware.decision import _TOOLS_ALWAYS_KEPT; assert 'analyze_image' in _TOOLS_ALWAYS_KEPT"
 
 # full 只装桌面包，不启动 Xvnc。lite 写明未捆绑桌面和浏览器。
 ARG OCTOP_IMAGE_VARIANT=full

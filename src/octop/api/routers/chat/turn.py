@@ -271,7 +271,8 @@ async def prepare_dashboard_turn(
     )
     from octop.infra.agents.managed import is_managed_agent  # noqa: PLC0415
 
-    if mcp_servers and not is_managed_agent(row):
+    managed = is_managed_agent(row)
+    if mcp_servers and not managed:
         failed = await server.app_runtime.agent_registry.prepare_chat_mcp(
             agent_id,
             mcp_servers,
@@ -305,17 +306,24 @@ async def prepare_dashboard_turn(
         session_key=turn.session_key,
     )
     model_ref = (turn.default_model or "").strip() or None
+    # A managed expert's model value comes from the runner's own ACP catalog,
+    # not the Octop provider list, so it is accepted verbatim.
     if (
         model_ref is not None
+        and not managed
         and not server.app_runtime.agent_registry.providers.is_model_ref_usable(model_ref)
     ):
         raise OctopError(
             ErrorCode.SLASH_BAD_ARGS,
             "default_model must reference an enabled model",
         )
-    if model_ref is not None and not server.app_runtime.agent_registry.model_ref_allowed_for_user(
-        user.id,
-        model_ref,
+    if (
+        model_ref is not None
+        and not managed
+        and not server.app_runtime.agent_registry.model_ref_allowed_for_user(
+            user.id,
+            model_ref,
+        )
     ):
         raise OctopError(ErrorCode.RESOURCE_NOT_ALLOWED, "resource is not visible to this user")
     composer_updates: dict[str, Any] = {}

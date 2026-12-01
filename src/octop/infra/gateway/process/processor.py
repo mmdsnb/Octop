@@ -815,6 +815,10 @@ class GlobalProcessor:
             meta,
             thread_row.model_ref if thread_row is not None else None,
         )
+        if self._is_managed_agent(agent_id):
+            # The value is the runner's ACP model id, not an Octop provider ref:
+            # pass it through untouched and never fall back to routing/auto.
+            return _ResolvedModelRoute(model_ref, automatic=False)
         automatic = False
         if model_ref and not providers.is_model_ref_usable(model_ref):
             model_ref = None

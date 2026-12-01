@@ -201,7 +201,7 @@ describe("ChatInputActionsRow plus menu", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps connector and knowledge pickers for a managed expert", () => {
+  it("keeps connector, knowledge, and model pickers for a managed expert", async () => {
     render(
       <MemoryRouter>
         <ChatInputActionsRow
@@ -235,9 +235,13 @@ describe("ChatInputActionsRow plus menu", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByLabelText("connectors.chatPicker")).toBeInTheDocument();
-    expect(screen.getByLabelText("chat.knowledgePicker")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    // Three pickers no longer fit inline, so they live in the plus menu.
+    fireEvent.click(screen.getByTestId("composer-plus"));
+    expect(
+      await screen.findByText("connectors.chatPicker"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("chat.knowledgePicker")).toBeInTheDocument();
+    expect(screen.getByText("Model")).toBeInTheDocument();
   });
 
   it("keeps the expert picker for a managed expert", () => {

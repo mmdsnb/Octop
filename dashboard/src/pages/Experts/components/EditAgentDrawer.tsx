@@ -23,6 +23,7 @@ import {
   permissionForSessionMode,
 } from "../../../api/modules/acp";
 import { useAcpSessionModes } from "../../../hooks/useAcpSessionModes";
+import { useAcpRunnerModels } from "../../../hooks/useAcpRunnerModels";
 import { request } from "../../../api/request";
 import { AgentAdvancedConfigFields } from "../../../components/AgentAdvancedConfigFields";
 import {
@@ -183,6 +184,7 @@ interface EditFormValues extends AgentRuntimeFormValues {
   runner?: string;
   permission_mode?: boolean;
   session_mode?: string;
+  acp_model?: string;
 }
 
 interface EditAgentDrawerProps {
@@ -272,6 +274,20 @@ function EditAgentDrawerBody({
   const sessionModes = useAcpSessionModes(
     agent.kind === "managed" ? watchedRunner : "",
   );
+  const runnerModels = useAcpRunnerModels(
+    agent.kind === "managed" ? watchedRunner : "",
+  );
+
+  useEffect(() => {
+    // An empty catalog means the probe failed or the runner publishes none;
+    // never wipe a saved id on that evidence alone.
+    if (agent.kind !== "managed" || runnerModels.models.length === 0) return;
+    const current = String(form.getFieldValue("acp_model") ?? "").trim();
+    if (!current) return;
+    if (runnerModels.models.some((model) => model.value === current)) return;
+    // The stored id belongs to a different runner: fall back to its default.
+    form.setFieldValue("acp_model", "");
+  }, [agent.kind, form, runnerModels]);
 
   useEffect(() => {
     if (agent.kind !== "managed" || sessionModes.length === 0) return;
@@ -401,6 +417,10 @@ function EditAgentDrawerBody({
             cfg.managed_session_mode.trim()
               ? cfg.managed_session_mode.trim()
               : String(form.getFieldValue("session_mode") ?? ""),
+          acp_model:
+            typeof cfg.managed_model === "string"
+              ? cfg.managed_model.trim()
+              : "",
           knowledge_base_ids: Array.isArray(ag.knowledge_base_ids)
             ? ag.knowledge_base_ids
             : [],
@@ -598,6 +618,7 @@ function EditAgentDrawerBody({
           sessionMode,
           values.permission_mode === true,
         );
+        configPatch.managed_model = values.acp_model?.trim() ?? "";
       }
       const nextConfig = omitAgentRuntimeConfig({
         ...agentConfig,
@@ -1172,6 +1193,23 @@ function EditAgentDrawerBody({
                         value: mode.id,
                         label: acpSessionModeText(mode, i18n.language, "name"),
                         title: acpSessionModeText(mode, i18n.language, "hint"),
+                      }))}
+                    />
+                  </Form.Item>
+                ) : null}
+                {runnerModels.models.length > 0 ? (
+                  <Form.Item
+                    name="acp_model"
+                    label={t("experts.managed.model")}
+                    tooltip={t("experts.managed.modelHint")}
+                  >
+                    <Select
+                      allowClear
+                      placeholder={t("experts.managed.modelDefault")}
+                      options={runnerModels.models.map((model) => ({
+                        value: model.value,
+                        label: model.name || model.value,
+                        title: model.description || model.value,
                       }))}
                     />
                   </Form.Item>

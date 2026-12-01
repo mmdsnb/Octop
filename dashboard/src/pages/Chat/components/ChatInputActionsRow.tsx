@@ -374,9 +374,9 @@ export default function ChatInputActionsRow({
     return () => observer.disconnect();
   }, [isMobile]);
 
-  const showModelPicker =
-    !managed &&
-    Boolean(availableModels && availableModels.length > 0 && onModelChange);
+  const showModelPicker = Boolean(
+    availableModels && availableModels.length > 0 && onModelChange,
+  );
 
   useEffect(() => {
     if (!showModelPicker) return;
@@ -736,29 +736,35 @@ export default function ChatInputActionsRow({
                       </span>
                     </Tooltip>
                   </button>
-                  <button
-                    type="button"
-                    className={cx(
-                      styles.modelMenuPrefer,
-                      preferredModelRef === value && styles.modelMenuPreferOn,
-                    )}
-                    aria-label={
-                      preferredModelRef === value
-                        ? t("models.clearPreferred")
-                        : t("models.setAsPreferred")
-                    }
-                    disabled={preferredBusy}
-                    onClick={() =>
-                      void togglePreferredModel(value, modelOptionLabel(model))
-                    }
-                  >
-                    <Star
-                      size={14}
-                      fill={
-                        preferredModelRef === value ? "currentColor" : "none"
+                  {/* ACP model ids are the runner's catalog, not Octop models. */}
+                  {!managed && (
+                    <button
+                      type="button"
+                      className={cx(
+                        styles.modelMenuPrefer,
+                        preferredModelRef === value && styles.modelMenuPreferOn,
+                      )}
+                      aria-label={
+                        preferredModelRef === value
+                          ? t("models.clearPreferred")
+                          : t("models.setAsPreferred")
                       }
-                    />
-                  </button>
+                      disabled={preferredBusy}
+                      onClick={() =>
+                        void togglePreferredModel(
+                          value,
+                          modelOptionLabel(model),
+                        )
+                      }
+                    >
+                      <Star
+                        size={14}
+                        fill={
+                          preferredModelRef === value ? "currentColor" : "none"
+                        }
+                      />
+                    </button>
+                  )}
                   {capability && onReasoningChange && (
                     <button
                       type="button"
@@ -785,33 +791,37 @@ export default function ChatInputActionsRow({
               </div>
             ) : null}
           </div>
-          <div className={styles.modelMenuDivider} />
-          <button
-            type="button"
-            className={cx(
-              styles.modelMenuFooter,
-              remoteManaged && styles.modelMenuFooterMuted,
-            )}
-            onClick={() => {
-              if (remoteManaged) {
-                message.info(t("chat.remoteExpert.manageToast"));
-                return;
-              }
-              closePlusMenu();
-              navigate("/admin/models");
-            }}
-          >
-            {remoteManaged ? (
-              <Info size={15} aria-hidden />
-            ) : (
-              <Cpu size={15} aria-hidden />
-            )}
-            <span>
-              {remoteManaged
-                ? t("chat.remoteExpert.manageOnPeer")
-                : t("chat.modelPickerManage")}
-            </span>
-          </button>
+          {!managed && (
+            <>
+              <div className={styles.modelMenuDivider} />
+              <button
+                type="button"
+                className={cx(
+                  styles.modelMenuFooter,
+                  remoteManaged && styles.modelMenuFooterMuted,
+                )}
+                onClick={() => {
+                  if (remoteManaged) {
+                    message.info(t("chat.remoteExpert.manageToast"));
+                    return;
+                  }
+                  closePlusMenu();
+                  navigate("/admin/models");
+                }}
+              >
+                {remoteManaged ? (
+                  <Info size={15} aria-hidden />
+                ) : (
+                  <Cpu size={15} aria-hidden />
+                )}
+                <span>
+                  {remoteManaged
+                    ? t("chat.remoteExpert.manageOnPeer")
+                    : t("chat.modelPickerManage")}
+                </span>
+              </button>
+            </>
+          )}
         </div>
       )}
       {reasoningMenu}

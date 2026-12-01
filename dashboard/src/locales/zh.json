@@ -1404,7 +1404,10 @@
       "createFailed": "创建托管专家失败",
       "yolo": "YOLO",
       "yoloHint": "新会话默认不审批。底层智能体会直接执行，包括改文件和运行命令。对话里仍可改回每次审批。",
-      "sessionModeHint": "按当前托管智能体提供的模式。新对话默认用这里的选择，单个对话里还可以改。"
+      "sessionModeHint": "按当前托管智能体提供的模式。新对话默认用这里的选择，单个对话里还可以改。",
+      "model": "模型",
+      "modelHint": "只列出底层智能体通过 ACP 广播的模型。留空则用 runner 默认。",
+      "modelDefault": "runner 默认"
     }
   },
   "subagents": {

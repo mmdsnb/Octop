@@ -1404,7 +1404,10 @@
       "createFailed": "Could not create the managed expert",
       "yolo": "YOLO",
       "yoloHint": "New chats skip approval. The underlying agent runs actions directly, including file edits and commands. A chat can still switch back to asking every time.",
-      "sessionModeHint": "Modes come from the managed agent. New chats start here, and a chat can still switch."
+      "sessionModeHint": "Modes come from the managed agent. New chats start here, and a chat can still switch.",
+      "model": "Model",
+      "modelHint": "Only models the underlying agent publishes over ACP are listed. Leave empty to use the runner default.",
+      "modelDefault": "Runner default"
     }
   },
   "subagents": {

@@ -187,11 +187,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # uv.lock 锁定的依赖版本上；升级 octop-browser/octop-harness 时需重新核对补丁。
 # analyze-image-harness：把 analyze_image 列入常驻工具，并把图片 offload 占位符
 # 的指引从 read_file 改成 analyze_image（二进制守卫会拦 read_file 读图）。
+# acp-model-harness：托管专家按用户选择给 ACP 会话发 session/set_config_option。
 RUN SP="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
     && patch -p1 -d "$SP" < ./deploy/docker/patches/browser-upload.patch \
     && patch -p1 -d "$SP" < ./deploy/docker/patches/analyze-image-harness.patch \
+    && patch -p1 -d "$SP" < ./deploy/docker/patches/acp-model-harness.patch \
     && .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS" \
-    && .venv/bin/python -c "from octop_harness.middleware.decision import _TOOLS_ALWAYS_KEPT; assert 'analyze_image' in _TOOLS_ALWAYS_KEPT"
+    && .venv/bin/python -c "from octop_harness.middleware.decision import _TOOLS_ALWAYS_KEPT; assert 'analyze_image' in _TOOLS_ALWAYS_KEPT" \
+    && .venv/bin/python -c "from octop_harness.acp.service import ACPService, set_thread_title; assert hasattr(ACPService, '_apply_model_option') and hasattr(ACPService, '_apply_title')"
 
 # full 只装桌面包，不启动 Xvnc。lite 写明未捆绑桌面和浏览器。
 ARG OCTOP_IMAGE_VARIANT=full

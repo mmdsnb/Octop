@@ -87,6 +87,7 @@ import {
 } from "../../utils/sharedExpert";
 import { isRemoteShadowAgent } from "../../utils/remoteExpert";
 import { isTeamAgent, teamMemberChatOption } from "../../utils/teamAgent";
+import { acpRawValue } from "../../utils/acpModel";
 import ChatDockPanels from "./components/ChatDockPanels";
 import type { ChatDockAddTabHandlers } from "./components/ChatDockPanel";
 import { ChatFilePreviewProvider } from "./ChatFilePreviewContext";
@@ -771,7 +772,11 @@ function ChatPageInner() {
   const { handleSend } = useChatSend({
     resolvedAgentId,
     activeThreadId,
-    selectedModel,
+    // Managed picker values wrap the runner's ACP id; the wire keeps it raw.
+    selectedModel:
+      isManagedChat && selectedModel
+        ? acpRawValue(selectedModel)
+        : selectedModel,
     selectedConnectors,
     selectedKnowledgeBaseIds,
     reasoningMode,
@@ -1696,7 +1701,10 @@ function ChatPageInner() {
                   loading={agentsLoading}
                   canConfigureModels={canConfigureModels}
                 />
-              ) : showWelcome && modelsReady && availableModels.length === 0 ? (
+              ) : showWelcome &&
+                !isManagedChat &&
+                modelsReady &&
+                availableModels.length === 0 ? (
                 <ModelConfigEmpty canConfigure={canConfigureModels} />
               ) : showWelcome ? (
                 <WelcomeScreen

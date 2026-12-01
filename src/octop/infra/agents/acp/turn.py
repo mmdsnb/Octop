@@ -332,6 +332,29 @@ def _managed_session_mode(
     )
 
 
+def _managed_model(manager: Any, agent_id: str, request: dict[str, Any]) -> str:
+    """Per-turn ACP model: this turn's picker value, else the expert's default."""
+    explicit = request.get("model")
+    text = explicit.strip() if isinstance(explicit, str) else ""
+    if text:
+        return text
+    stored = _stored_config(manager, agent_id)
+    raw = stored.get("managed_model") if isinstance(stored, dict) else ""
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _managed_title(manager: Any, thread_id: str) -> str:
+    """Conversation title to mirror onto the runner's ACP session."""
+    store = getattr(manager, "_hitl_session_store", None)
+    repo = getattr(store, "_repo", None)
+    getter = getattr(repo, "get", None)
+    if not callable(getter) or not thread_id:
+        return ""
+    row = getter(thread_id)
+    raw = getattr(row, "title", None) if row is not None else None
+    return raw.strip() if isinstance(raw, str) else ""
+
+
 def _thread_id(request: dict[str, Any], cfg: dict[str, Any]) -> str:
     raw = request.get("thread_id") or cfg.get("thread_id")
     return str(raw or "").strip()
@@ -550,6 +573,12 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
     session_mode = _managed_session_mode(manager, agent_id, request, configurable)
     if session_mode:
         configurable["acp_session_mode"] = session_mode
+    model = _managed_model(manager, agent_id, request)
+    if model:
+        configurable["acp_model"] = model
+    title = _managed_title(manager, _thread_id(request, configurable))
+    if title:
+        configurable["acp_title"] = title
     from octop.infra.agents.acp.session_modes import approval_for_session
 
     stored = _stored_config(manager, agent_id)

@@ -8,7 +8,9 @@ agent prompt. A successful probe means the process answered ACP ``initialize``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
+import json
 import logging
 import os
 import platform
@@ -16,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -548,6 +551,146 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
         return False, text[:400]
 
 
+_MODELS_TIMEOUT_SEC = 60
+_MODEL_CACHE_TTL_SEC = 120.0
+_MODEL_CACHE_LIMIT = 32
+_model_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _model_cache_key(
+    runner: str, command: str, args: list[str], env: dict[str, str] | None
+) -> tuple[str, str]:
+    raw = json.dumps(
+        {"command": command, "args": args, "env": env or {}},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return (runner, hashlib.sha256(raw.encode()).hexdigest())
+
+
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def _model_options_from_session(session: Any) -> tuple[list[dict[str, str]], str | None]:
+    options = _field(session, "config_options") or []
+    for option in options:
+        option_id = str(_field(option, "id", ""))
+        if option_id != "model" and str(_field(option, "category", "")) != "model":
+            continue
+        models: list[dict[str, str]] = []
+        for item in _field(option, "options") or []:
+            value = str(_field(item, "value", "")).strip()
+            if not value:
+                continue
+            models.append(
+                {
+                    "value": value,
+                    "name": str(_field(item, "name", "") or value),
+                    "description": str(_field(item, "description", "") or ""),
+                }
+            )
+        current = _field(option, "current_value")
+        return models, str(current) if current else None
+    return [], None
+
+
+async def _read_model_options(command: str, args: list[str], env: dict[str, str]) -> dict[str, Any]:
+    """Open one ACP session and collect the ``model`` config option it publishes."""
+    sdk_error = _acp_sdk_error()
+    if sdk_error:
+        return {"ok": False, "models": [], "current": None, "reason": sdk_error}
+    from acp import PROTOCOL_VERSION, spawn_agent_process
+    from acp.schema import ClientCapabilities, Implementation
+
+    timeout = (
+        int(_MODELS_TIMEOUT_SEC * 1.5)
+        if Path(command).name.lower().startswith("npx")
+        else _MODELS_TIMEOUT_SEC
+    )
+    command, args = host_runner_argv(command, args, env)
+    try:
+        async with asyncio.timeout(timeout):
+            async with spawn_agent_process(
+                cast(Any, _ProbeClient()),
+                command,
+                *args,
+                cwd=str(Path.home()),
+                env=env,
+            ) as (conn, process):
+                # Let the SDK tear the process down (close stdin, then
+                # terminate/kill). Killing it here closes the pipes under the
+                # receive loop and surfaces a spurious "queue already closed".
+                initialized = await conn.initialize(
+                    protocol_version=PROTOCOL_VERSION,
+                    capabilities=ClientCapabilities(),
+                    client_info=Implementation(name="octop-acp-probe", version="0.1.0"),
+                )
+                version = getattr(initialized, "protocol_version", None)
+                if version != PROTOCOL_VERSION:
+                    return {
+                        "ok": False,
+                        "models": [],
+                        "current": None,
+                        "reason": f"protocol {version}",
+                    }
+                session = await conn.new_session(cwd=str(Path.home()))
+                models, current = _model_options_from_session(session)
+        if not models:
+            return {
+                "ok": False,
+                "models": [],
+                "current": current,
+                "reason": "no_model_option",
+            }
+        return {"ok": True, "models": models, "current": current, "reason": "ok"}
+    except TimeoutError:
+        return {"ok": False, "models": [], "current": None, "reason": "timed_out"}
+    except Exception as exc:
+        return {
+            "ok": False,
+            "models": [],
+            "current": None,
+            "reason": f"{type(exc).__name__}: {exc}"[:400],
+        }
+
+
+async def acp_runner_models(
+    *,
+    runner: str,
+    command: str = "",
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Return the model options a runner publishes via ACP ``configOptions``."""
+    name = runner.strip()
+    spec = _CATALOG.get(name)
+    launch, launch_args = _resolve_launch(spec, command=command, args=args)
+    host_env = _host_env(env)
+    missing = _missing_binary(command=launch, spec=spec, env=host_env)
+    if missing is not None or not launch:
+        return {
+            "ok": False,
+            "runner": name,
+            "models": [],
+            "current": None,
+            "reason": missing or "command_missing",
+        }
+    key = _model_cache_key(name, launch, launch_args, env)
+    cached = _model_cache.get(key)
+    if cached is not None and time.monotonic() - cached[0] < _MODEL_CACHE_TTL_SEC:
+        return dict(cached[1])
+    result = await _read_model_options(launch, launch_args, host_env)
+    payload = {"runner": name, **result}
+    if result["ok"]:
+        _model_cache[key] = (time.monotonic(), payload)
+        while len(_model_cache) > _MODEL_CACHE_LIMIT:
+            _model_cache.pop(next(iter(_model_cache)))
+    return payload
+
+
 def _label(spec: _RunnerSpec | None, runner: str, locale: str) -> str:
     if spec is None:
         return runner or "ACP"
@@ -742,4 +885,4 @@ async def acp_host_ask(
     }
 
 
-__all__ = ["acp_host_ask", "acp_host_status"]
+__all__ = ["acp_host_ask", "acp_host_status", "acp_runner_models"]

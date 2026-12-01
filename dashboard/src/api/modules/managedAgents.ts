@@ -46,6 +46,9 @@ export interface ManagedAgentCreate {
   knowledge_base_ids?: string[];
   mcp_servers?: string[];
   permission_mode?: "ask" | "yolo";
+  session_mode?: string;
+  /** Model value the runner publishes over ACP; empty = runner default. */
+  acp_model?: string;
 }
 
 export const managedAgentsApi = {

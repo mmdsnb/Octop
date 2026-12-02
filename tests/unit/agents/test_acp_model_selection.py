@@ -99,6 +99,45 @@ async def test_runner_models_are_cached(monkeypatch: pytest.MonkeyPatch) -> None
     acp_host._model_cache.clear()
 
 
+@pytest.mark.asyncio
+async def test_probe_keeps_models_when_agent_teardown_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import acp
+
+    class Conn:
+        async def initialize(self, **_: Any) -> SimpleNamespace:
+            return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
+
+        async def new_session(self, cwd: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                config_options=[
+                    _option(
+                        "model",
+                        "select",
+                        category="model",
+                        current_value="gpt-5",
+                        options=[SimpleNamespace(value="gpt-5", name="GPT-5")],
+                    )
+                ]
+            )
+
+    class Agent:
+        async def __aenter__(self) -> tuple[Conn, Any]:
+            return Conn(), SimpleNamespace()
+
+        async def __aexit__(self, *_: Any) -> bool:
+            # The ACP SDK can raise this while tearing the runner down even
+            # though session/new already returned the catalog.
+            raise RuntimeError("mssage queue already closed")
+
+    monkeypatch.setattr(acp, "spawn_agent_process", lambda *a, **k: Agent())
+    result = await acp_host._read_model_options("acpw", ["acp"], {})
+    assert result["ok"] is True
+    assert [m["value"] for m in result["models"]] == ["gpt-5"]
+    assert result["current"] == "gpt-5"
+
+
 def _manager(stored: dict[str, Any]) -> Any:
     class Manager:
         _config = SimpleNamespace(

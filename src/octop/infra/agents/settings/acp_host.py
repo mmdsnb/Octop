@@ -611,6 +611,10 @@ async def _read_model_options(command: str, args: list[str], env: dict[str, str]
         else _MODELS_TIMEOUT_SEC
     )
     command, args = host_runner_argv(command, args, env)
+    models: list[dict[str, str]] = []
+    current: str | None = None
+    version: Any = None
+    teardown_error: Exception | None = None
     try:
         async with asyncio.timeout(timeout):
             async with spawn_agent_process(
@@ -629,32 +633,43 @@ async def _read_model_options(command: str, args: list[str], env: dict[str, str]
                     client_info=Implementation(name="octop-acp-probe", version="0.1.0"),
                 )
                 version = getattr(initialized, "protocol_version", None)
-                if version != PROTOCOL_VERSION:
-                    return {
-                        "ok": False,
-                        "models": [],
-                        "current": None,
-                        "reason": f"protocol {version}",
-                    }
-                session = await conn.new_session(cwd=str(Path.home()))
-                models, current = _model_options_from_session(session)
-        if not models:
-            return {
-                "ok": False,
-                "models": [],
-                "current": current,
-                "reason": "no_model_option",
-            }
-        return {"ok": True, "models": models, "current": current, "reason": "ok"}
+                if version == PROTOCOL_VERSION:
+                    session = await conn.new_session(cwd=str(Path.home()))
+                    models, current = _model_options_from_session(session)
     except TimeoutError:
         return {"ok": False, "models": [], "current": None, "reason": "timed_out"}
     except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}"[:400]
+        if models:
+            # The catalog is already in hand; a noisy shutdown must not discard it.
+            teardown_error = exc
+        elif version is None:
+            return {"ok": False, "models": [], "current": None, "reason": reason}
+        elif version != PROTOCOL_VERSION:
+            pass
+        else:
+            return {"ok": False, "models": [], "current": None, "reason": reason}
+    if version != PROTOCOL_VERSION:
         return {
             "ok": False,
             "models": [],
             "current": None,
-            "reason": f"{type(exc).__name__}: {exc}"[:400],
+            "reason": f"protocol {version}",
         }
+    if teardown_error is not None:
+        logger.warning(
+            "ACP probe for %s reported %s after the model catalog was read",
+            command,
+            teardown_error,
+        )
+    if not models:
+        return {
+            "ok": False,
+            "models": [],
+            "current": current,
+            "reason": "no_model_option",
+        }
+    return {"ok": True, "models": models, "current": current, "reason": "ok"}
 
 
 async def acp_runner_models(

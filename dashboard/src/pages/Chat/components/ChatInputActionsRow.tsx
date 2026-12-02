@@ -158,6 +158,11 @@ interface ChatInputActionsRowProps {
   contextMaxTokens?: number;
   decisionSaved?: number;
   availableModels?: ResolvedModel[];
+  /** ACP runner catalog is still loading; keep the picker visible meanwhile. */
+  modelCatalogLoading?: boolean;
+  /** ACP runner catalog failed to load; the picker offers a retry. */
+  modelCatalogError?: boolean;
+  onReloadModels?: () => void;
   selectedModel?: string | null;
   defaultModel?: string | null;
   onModelChange?: (model: string | null) => void;
@@ -231,6 +236,9 @@ export default function ChatInputActionsRow({
   decisionSaved = 0,
   contextMaxTokens = 128_000,
   availableModels,
+  modelCatalogLoading = false,
+  modelCatalogError = false,
+  onReloadModels,
   selectedModel,
   onModelChange,
   reasoningMode = "auto",
@@ -375,7 +383,10 @@ export default function ChatInputActionsRow({
   }, [isMobile]);
 
   const showModelPicker = Boolean(
-    availableModels && availableModels.length > 0 && onModelChange,
+    onModelChange &&
+      ((availableModels && availableModels.length > 0) ||
+        modelCatalogLoading ||
+        modelCatalogError),
   );
 
   useEffect(() => {
@@ -513,14 +524,18 @@ export default function ChatInputActionsRow({
       ? t("chat.reasoningEnabled", "开启")
       : t("chat.reasoningDisabled", "关闭");
 
-  const selectedModelTriggerLabel = selectedModel
-    ? modelOptionLabel(
-        availableModels?.find((m) => modelOptionValue(m) === selectedModel) ?? {
-          provider_name: selectedModel.split("/")[0] || "",
-          model: selectedModel.split("/").slice(1).join("/") || selectedModel,
-        },
-      )
-    : t("chat.modelAuto", "Auto");
+  const selectedModelTriggerLabel = modelCatalogLoading
+    ? t("chat.modelLoading", "Loading…")
+    : modelCatalogError
+      ? t("chat.modelLoadFailed", "Failed to load models")
+      : selectedModel
+        ? modelOptionLabel(
+            availableModels?.find((m) => modelOptionValue(m) === selectedModel) ?? {
+              provider_name: selectedModel.split("/")[0] || "",
+              model: selectedModel.split("/").slice(1).join("/") || selectedModel,
+            },
+          )
+        : t("chat.modelAuto", "Auto");
 
   const modelQueryNormalized = modelQuery.trim().toLowerCase();
   const filteredModels = (availableModels ?? []).filter((model) => {
@@ -672,6 +687,7 @@ export default function ChatInputActionsRow({
               className={styles.skillPickerSearchInput}
               placeholder={t("chat.modelPickerSearch", "Search models")}
               value={modelQuery}
+              disabled={modelCatalogLoading || modelCatalogError}
               onChange={(event) => setModelQuery(event.target.value)}
             />
             <Search
@@ -681,6 +697,34 @@ export default function ChatInputActionsRow({
             />
           </div>
           <div className={styles.modelMenu}>
+            {modelCatalogLoading ? (
+              <div
+                className={styles.modelMenuLoading}
+                aria-busy="true"
+                data-testid="model-menu-loading"
+              >
+                {[0, 1, 2, 3].map((row) => (
+                  <span key={row} className={styles.modelMenuSkeletonRow} />
+                ))}
+              </div>
+            ) : modelCatalogError ? (
+              <div
+                className={styles.modelMenuError}
+                data-testid="model-menu-error"
+              >
+                <span>{t("chat.modelLoadFailed", "Failed to load models")}</span>
+                {onReloadModels ? (
+                  <button
+                    type="button"
+                    className={styles.modelMenuRetry}
+                    onClick={onReloadModels}
+                  >
+                    {t("chat.retry", "Retry")}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
             {showAutoModel ? (
               <button
                 type="button"
@@ -790,6 +834,8 @@ export default function ChatInputActionsRow({
                 {t("chat.modelPickerEmpty", "No matching models")}
               </div>
             ) : null}
+              </>
+            )}
           </div>
           {!managed && (
             <>
@@ -916,7 +962,11 @@ export default function ChatInputActionsRow({
           <span className={styles.mobileOverflowItemMeta}>
             <Tooltip title={selectedModelTriggerLabel} mouseEnterDelay={0.4}>
               <span className={styles.mobileOverflowItemMetaLabel}>
-                {selectedModelTriggerLabel}
+                {modelCatalogLoading ? (
+                  <Loader2 size={14} className={styles.spinIcon} />
+                ) : (
+                  selectedModelTriggerLabel
+                )}
               </span>
             </Tooltip>
             <ChevronRight size={16} />

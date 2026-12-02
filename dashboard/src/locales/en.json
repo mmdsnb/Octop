@@ -1653,6 +1653,8 @@
     "selectModel": "Model",
     "modelAuto": "Auto",
     "modelAutoHint": "Use agent default model",
+    "modelLoading": "Loading…",
+    "modelLoadFailed": "Failed to load models",
     "modelAutoPreferredHint": "Priority: {{model}}",
     "reasoningMode": "Thinking mode",
     "reasoningAuto": "Auto",

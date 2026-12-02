@@ -612,6 +612,9 @@ function ChatPageInner() {
     chatKnowledgeBases,
     availableModels,
     modelsReady,
+    modelCatalogLoading,
+    modelCatalogError,
+    reloadModelCatalog,
     activeModelRef,
     preferredModel,
     reasoningMode,
@@ -2054,6 +2057,9 @@ function ChatPageInner() {
                 prefillInputRef.current = "";
               }}
               availableModels={availableModels}
+              modelCatalogLoading={modelCatalogLoading}
+              modelCatalogError={modelCatalogError}
+              onReloadModelCatalog={reloadModelCatalog}
               selectedModel={selectedModel}
               onModelChange={setSelectedModel}
               reasoningMode={reasoningMode}

@@ -104,6 +104,9 @@ interface ChatInputProps {
   /** Called when the composer is cleared after a successful send/queue. */
   onComposerCleared?: () => void;
   availableModels?: ResolvedModel[];
+  modelCatalogLoading?: boolean;
+  modelCatalogError?: boolean;
+  onReloadModelCatalog?: () => void;
   selectedModel?: string | null;
   onModelChange?: (model: string | null) => void;
   reasoningMode?: "auto" | "enabled" | "disabled";
@@ -178,6 +181,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       initialText = "",
       onComposerCleared,
       availableModels,
+      modelCatalogLoading,
+      modelCatalogError,
+      onReloadModelCatalog,
       selectedModel,
       onModelChange,
       reasoningMode = "auto",
@@ -1042,6 +1048,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             contextMaxTokens={contextMaxTokens}
             decisionSaved={decisionSaved}
             availableModels={availableModels}
+            modelCatalogLoading={modelCatalogLoading}
+            modelCatalogError={modelCatalogError}
+            onReloadModels={onReloadModelCatalog}
             selectedModel={selectedModel}
             onModelChange={onModelChange}
             reasoningMode={reasoningMode}

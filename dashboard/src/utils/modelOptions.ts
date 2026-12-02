@@ -2,6 +2,7 @@
 
 export interface ModelPickerOption {
   provider_name: string;
+  provider_kind?: string;
   model: string;
   name?: string;
 }
@@ -18,6 +19,8 @@ export function modelOptionValue(m: ModelPickerOption): string {
 }
 
 export function modelOptionLabel(m: ModelPickerOption): string {
+  // ACP ids already carry their runner/provider namespacing in `name`.
+  if (m.provider_kind === "acp") return m.name || m.model;
   return `${m.provider_name} / ${m.name || m.model}`;
 }
 

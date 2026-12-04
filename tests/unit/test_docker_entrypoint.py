@@ -458,6 +458,81 @@ def test_entrypoint_bootstrap_failure_does_not_block_restart(tmp_path: Path) -> 
 
 
 @bash_only
+def test_entrypoint_bootstrap_propagates_env_and_isolates_side_effects(tmp_path: Path) -> None:
+    home = tmp_path / "data"
+    snippets = home / "bootstrap.d"
+    snippets.mkdir(parents=True)
+    (snippets / "10-env.sh").write_text(
+        'export BOOTSTRAP_EXPORTED="hello=world with spaces"\n'
+        'export BOOTSTRAP_EMPTY=""\n'
+        "unset BOOTSTRAP_TO_UNSET\n"
+        "LOCAL_ONLY=should_not_leak\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    (snippets / "20-fail.sh").write_text(
+        "export BOOTSTRAP_FROM_FAILED=should_not_apply\nexit 2\n",
+        encoding="utf-8",
+    )
+    (home / "bootstrap.sh").write_text(
+        "set -euo pipefail\n"
+        "cd /tmp\n"
+        "file=clobber\n"
+        "dir=clobber\n"
+        'export BOOTSTRAP_CHAINED="${BOOTSTRAP_EXPORTED}:ok"\n'
+        'export BOOTSTRAP_MULTILINE="line1\nline2"\n',
+        encoding="utf-8",
+    )
+
+    before_cwd = _bash_path(tmp_path)
+    script = (
+        f'cd "{before_cwd}"\n'
+        + _source_helpers()
+        + "\noctop_run_bootstrap\n"
+        + 'printf "EXPORTED=<%s>\\n" "${BOOTSTRAP_EXPORTED:-}"\n'
+        + 'printf "EMPTY_SET=<%s>\\n" "${BOOTSTRAP_EMPTY+yes}"\n'
+        + 'printf "UNSET=<%s>\\n" "${BOOTSTRAP_TO_UNSET-unset}"\n'
+        + 'printf "LOCAL=<%s>\\n" "${LOCAL_ONLY:-}"\n'
+        + 'printf "FAILED=<%s>\\n" "${BOOTSTRAP_FROM_FAILED:-}"\n'
+        + 'printf "CHAINED=<%s>\\n" "${BOOTSTRAP_CHAINED:-}"\n'
+        + 'printf "MULTI=<%s>\\n" "${BOOTSTRAP_MULTILINE:-}"\n'
+        + 'printf "CWD_SAME=<%s>\\n" "$([ "$PWD" = "'
+        + before_cwd
+        + '" ] && echo yes || echo no)"\n'
+    )
+    result = _bash(script, env={"HOME": str(home), "BOOTSTRAP_TO_UNSET": "old"})
+    assert result.returncode == 0, result.stderr
+    assert "EXPORTED=<hello=world with spaces>" in result.stdout
+    assert "EMPTY_SET=<yes>" in result.stdout
+    assert "UNSET=<unset>" in result.stdout
+    assert "LOCAL=<>" in result.stdout
+    assert "FAILED=<>" in result.stdout
+    assert "CHAINED=<hello=world with spaces:ok>" in result.stdout
+    assert "MULTI=<line1\nline2>" in result.stdout
+    assert "CWD_SAME=<yes>" in result.stdout
+    assert "exit=2" in result.stderr
+
+
+@bash_only
+def test_entrypoint_bootstrap_preserves_env_when_script_uses_exit_trap(tmp_path: Path) -> None:
+    home = tmp_path / "data"
+    home.mkdir()
+    (home / "bootstrap.sh").write_text(
+        'trap "true" EXIT\nexport BOOTSTRAP_WITH_TRAP="kept"\n',
+        encoding="utf-8",
+    )
+
+    script = (
+        _source_helpers()
+        + "\noctop_run_bootstrap\n"
+        + 'printf "TRAP=<%s>\\n" "${BOOTSTRAP_WITH_TRAP:-}"\n'
+    )
+    result = _bash(script, env={"HOME": str(home)})
+    assert result.returncode == 0, result.stderr
+    assert "TRAP=<kept>" in result.stdout
+
+
+@bash_only
 def test_entrypoint_warns_when_desktop_shm_is_default(tmp_path: Path) -> None:
     conf = tmp_path / "octop-desktop"
     conf.mkdir()

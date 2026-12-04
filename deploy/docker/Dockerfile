@@ -156,7 +156,6 @@ COPY --from=frontend-builder /build/src/octop/dashboard/ ./src/octop/dashboard/
 COPY .env.example ./
 COPY deploy/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY deploy/docker/bake-desktop.sh /usr/local/bin/bake-desktop.sh
-COPY deploy/docker/patches/ ./deploy/docker/patches/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/bake-desktop.sh
 
 # pynput 在 import 时会连接 X。full 的无头构建只确认包已安装，不加载后端。
@@ -182,27 +181,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
        fi \
     && rm -rf /var/lib/apt/lists/* /tmp/*
 
-# 本地补丁：给 octop-browser / octop-harness 增加 browser_use 的 upload action
-# （CDP DOM.setFileInputFiles，绕开 file:// / 混合内容 / base64 注入）。补丁打在
-# uv.lock 锁定的依赖版本上；升级 octop-browser/octop-harness 时需重新核对补丁。
-# analyze-image-harness：把 analyze_image 列入常驻工具，并把图片 offload 占位符
-# 的指引从 read_file 改成 analyze_image（二进制守卫会拦 read_file 读图）。
-# acp-model-harness：托管专家按用户选择给 ACP 会话发 session/set_config_option。
-# acp-image-harness：托管专家把用户图片作为 ACP image 块转发（路径引用按需读成
-# base64，mime/大小白名单，后端 promptCapabilities.image 不支持时退回纯文本）。
-# acp-system-prompt-harness：托管专家把 Octop 的会话级规则作为 ACP system_prompt
-# 在建会话时下发，runner 不接受该字段时自动退回不带。用户消息不再追加注记。
-RUN SP="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
-    && patch -p1 -d "$SP" < ./deploy/docker/patches/browser-upload.patch \
-    && patch -p1 -d "$SP" < ./deploy/docker/patches/analyze-image-harness.patch \
-    && patch -p1 -d "$SP" < ./deploy/docker/patches/acp-model-harness.patch \
-    && patch -p1 -d "$SP" < ./deploy/docker/patches/acp-image-harness.patch \
-    && patch -p1 -d "$SP" < ./deploy/docker/patches/acp-system-prompt-harness.patch \
-    && .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS" \
+# 校验 mmdsnb/octop-browser 与 mmdsnb/octop-harness fork 中的自用特性已就位
+# （upload/set_input_files、analyze_image 常驻、ACP 模型/改名/图片/system_prompt、bwrap /etc）。
+RUN .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS; assert 'set_input_files' in _KNOWN_ACTIONS" \
     && .venv/bin/python -c "from octop_harness.middleware.decision import _TOOLS_ALWAYS_KEPT; assert 'analyze_image' in _TOOLS_ALWAYS_KEPT" \
     && .venv/bin/python -c "from octop_harness.acp.service import ACPService, set_thread_title; assert hasattr(ACPService, '_apply_model_option') and hasattr(ACPService, '_apply_title')" \
     && .venv/bin/python -c "from acp.schema import ImageContentBlock; from octop_harness.acp.managed import _user_prompt_blocks; from octop_harness.acp.service import ACPService; out = ACPService._prompt_blocks_to_models([{'type': 'image', 'data': 'AA==', 'mime_type': 'image/png'}]); assert isinstance(out[0], ImageContentBlock) and callable(_user_prompt_blocks)" \
-    && .venv/bin/python -c "import inspect; from octop_harness.acp.managed import managed_system_prompt; from octop_harness.acp.session_index import resume_or_create_session; assert 'system_prompt' in inspect.signature(resume_or_create_session).parameters and callable(managed_system_prompt)"
+    && .venv/bin/python -c "import inspect; from octop_harness.acp.managed import managed_system_prompt; from octop_harness.acp.session_index import resume_or_create_session; assert 'system_prompt' in inspect.signature(resume_or_create_session).parameters and callable(managed_system_prompt)" \
+    && .venv/bin/python -c "from octop_harness.backends.bwrap_shell import _ETC_TRY; assert '/etc/ssl' in _ETC_TRY"
 
 # full 只装桌面包，不启动 Xvnc。lite 写明未捆绑桌面和浏览器。
 ARG OCTOP_IMAGE_VARIANT=full

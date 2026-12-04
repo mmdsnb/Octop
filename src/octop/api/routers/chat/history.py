@@ -69,8 +69,8 @@ async def _sync_managed_title(server: Any, agent_id: str, thread_id: str) -> Non
         return
     from octop_harness.acp import service as acp_service  # noqa: PLC0415
 
-    # ``set_thread_title`` comes from deploy/docker/patches/acp-model-harness.patch;
-    # resolve via getattr so mypy and unpatched CI venvs stay clean.
+    # ``set_thread_title`` comes from the mmdsnb/octop-harness fork;
+    # resolve via getattr so non-uv installs against upstream PyPI stay safe.
     set_thread_title = getattr(acp_service, "set_thread_title", None)
     if callable(set_thread_title):
         await set_thread_title(thread_id, title)

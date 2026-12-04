@@ -235,3 +235,7 @@ markers = [
 filterwarnings = [
     "ignore::starlette.exceptions.StarletteDeprecationWarning",
 ]
+
+[tool.uv.sources]
+octop-browser = { git = "https://github.com/mmdsnb/octop-browser.git", branch = "main" }
+octop-harness = { git = "https://github.com/mmdsnb/octop-harness.git", branch = "main" }

@@ -1,60 +1,37 @@
-"""Guard the build-time browser upload patch against dependency drift.
-
-The ``upload`` action lives in a patch applied to the pinned
-``octop-browser`` / ``octop-harness`` wheels during the Docker build (see
-``deploy/docker/Dockerfile``). This test applies the patch to a temporary
-copy of the installed packages so a version bump that breaks the patch
-fails here instead of silently shipping a browser without ``upload``.
-"""
+"""Verify forked octop-browser and octop-harness customizations are installed."""
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import sysconfig
-from pathlib import Path
-
-import pytest
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_PATCH = _REPO_ROOT / "deploy" / "docker" / "patches" / "browser-upload.patch"
-_TARGETS = (
-    "octop_browser/actions/interact.py",
-    "octop_browser/session.py",
-    "octop_browser/tool_interface.py",
-    "octop_harness/builtin/tools/browser_use.py",
-)
+import inspect
 
 
-def test_patch_file_exists() -> None:
-    assert _PATCH.is_file(), f"missing patch: {_PATCH}"
+def test_browser_upload_action_installed() -> None:
+    """mmdsnb/octop-browser + mmdsnb/octop-harness expose ``upload`` / ``set_input_files``."""
+    from octop_browser.actions import interact
+    from octop_browser.session import BrowserSession
+    from octop_browser.tool_interface import _KNOWN_ACTIONS
+    from octop_harness.builtin.tools.browser_use import _ACTION_ALIASES
+
+    assert hasattr(interact, "set_input_files")
+    assert hasattr(BrowserSession, "set_input_files")
+    assert "set_input_files" in _KNOWN_ACTIONS
+    assert _ACTION_ALIASES.get("upload") == "set_input_files"
 
 
-@pytest.mark.skipif(shutil.which("patch") is None, reason="patch CLI not installed")
-def test_patch_applies_to_installed_packages(tmp_path: Path) -> None:
-    site = Path(sysconfig.get_paths()["purelib"])
-    for rel in _TARGETS:
-        src = site / rel
-        if not src.is_file():
-            pytest.skip(f"dependency file not installed: {rel}")
-        dst = tmp_path / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+def test_harness_fork_extensions_installed() -> None:
+    """mmdsnb/octop-harness carries analyze_image, ACP, and bwrap /etc extensions."""
+    from octop_harness.acp.managed import _user_prompt_blocks, managed_system_prompt
+    from octop_harness.acp.service import ACPService, set_thread_title
+    from octop_harness.acp.session_index import resume_or_create_session
+    from octop_harness.backends.bwrap_shell import _ETC_TRY
+    from octop_harness.middleware.decision import _TOOLS_ALWAYS_KEPT
 
-    proc = subprocess.run(
-        ["patch", "-p1", "-d", str(tmp_path)],
-        input=_PATCH.read_bytes(),
-        capture_output=True,
-    )
-    output = proc.stdout.decode() + proc.stderr.decode()
-    # A dev venv that already has the patch applied in place reports hunks as
-    # "previously applied"; accept that only when no hunk failed to apply.
-    already_applied = "previously applied" in output and "FAILED" not in output
-    assert proc.returncode == 0 or already_applied, output
-
-    interact = (tmp_path / "octop_browser/actions/interact.py").read_text()
-    assert "async def set_input_files" in interact
-    assert "DOM.setFileInputFiles" in interact
-    assert '"set_input_files"' in (tmp_path / "octop_browser/tool_interface.py").read_text()
-    browser_use = (tmp_path / "octop_harness/builtin/tools/browser_use.py").read_text()
-    assert '"upload": "set_input_files"' in browser_use
+    assert "analyze_image" in _TOOLS_ALWAYS_KEPT
+    assert hasattr(ACPService, "_apply_model_option")
+    assert hasattr(ACPService, "_apply_title")
+    assert callable(set_thread_title)
+    assert callable(_user_prompt_blocks)
+    assert callable(managed_system_prompt)
+    assert "system_prompt" in inspect.signature(resume_or_create_session).parameters
+    assert "/etc/ssl" in _ETC_TRY
+    assert "/etc/alternatives" in _ETC_TRY

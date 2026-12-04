@@ -47,10 +47,9 @@ def test_patch_applies_to_installed_packages(tmp_path: Path) -> None:
         capture_output=True,
     )
     output = proc.stdout.decode() + proc.stderr.decode()
-    # A dev venv that already has the patch applied in place reports every hunk
-    # as "previously applied"; that is the expected local state. Genuine drift
-    # against a new dependency version still fails as a rejected hunk.
-    already_applied = "previously applied" in output
+    # A dev venv that already has the patch applied in place reports hunks as
+    # "previously applied"; accept that only when no hunk failed to apply.
+    already_applied = "previously applied" in output and "FAILED" not in output
     assert proc.returncode == 0 or already_applied, output
 
     interact = (tmp_path / "octop_browser/actions/interact.py").read_text()

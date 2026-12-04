@@ -527,15 +527,15 @@ export default function ChatInputActionsRow({
   const selectedModelTriggerLabel = modelCatalogLoading
     ? t("chat.modelLoading", "Loading…")
     : modelCatalogError
-      ? t("chat.modelLoadFailed", "Failed to load models")
-      : selectedModel
-        ? modelOptionLabel(
-            availableModels?.find((m) => modelOptionValue(m) === selectedModel) ?? {
-              provider_name: selectedModel.split("/")[0] || "",
-              model: selectedModel.split("/").slice(1).join("/") || selectedModel,
-            },
-          )
-        : t("chat.modelAuto", "Auto");
+    ? t("chat.modelLoadFailed", "Failed to load models")
+    : selectedModel
+    ? modelOptionLabel(
+        availableModels?.find((m) => modelOptionValue(m) === selectedModel) ?? {
+          provider_name: selectedModel.split("/")[0] || "",
+          model: selectedModel.split("/").slice(1).join("/") || selectedModel,
+        },
+      )
+    : t("chat.modelAuto", "Auto");
 
   const modelQueryNormalized = modelQuery.trim().toLowerCase();
   const filteredModels = (availableModels ?? []).filter((model) => {
@@ -712,7 +712,9 @@ export default function ChatInputActionsRow({
                 className={styles.modelMenuError}
                 data-testid="model-menu-error"
               >
-                <span>{t("chat.modelLoadFailed", "Failed to load models")}</span>
+                <span>
+                  {t("chat.modelLoadFailed", "Failed to load models")}
+                </span>
                 {onReloadModels ? (
                   <button
                     type="button"
@@ -725,115 +727,118 @@ export default function ChatInputActionsRow({
               </div>
             ) : (
               <>
-            {showAutoModel ? (
-              <button
-                type="button"
-                className={cx(
-                  styles.modelMenuItem,
-                  !selectedModel && styles.modelMenuItemActive,
-                )}
-                onClick={() => {
-                  modelChange?.(null);
-                  closePlusMenu();
-                }}
-              >
-                <span className={styles.modelMenuTitle}>
-                  <Route size={16} aria-hidden />
-                  <span className={styles.modelMenuLabel}>{autoLabel}</span>
-                </span>
-                <span className={styles.modelMenuHint}>{autoHint}</span>
-              </button>
-            ) : null}
-            {filteredModels.map((model) => {
-              const value = modelOptionValue(model);
-              const active = selectedModel === value;
-              const capability = model.reasoning_config;
-              const summary = reasoningSummary(model, active);
-              return (
-                <div
-                  key={value}
-                  className={cx(
-                    styles.modelMenuRow,
-                    active && styles.modelMenuItemActive,
-                  )}
-                >
+                {showAutoModel ? (
                   <button
                     type="button"
-                    className={styles.modelMenuSelect}
+                    className={cx(
+                      styles.modelMenuItem,
+                      !selectedModel && styles.modelMenuItemActive,
+                    )}
                     onClick={() => {
-                      modelChange?.(active ? null : value);
+                      modelChange?.(null);
                       closePlusMenu();
                     }}
                   >
-                    <img
-                      src={resolveModelLogo(model)}
-                      alt=""
-                      className={styles.modelMenuIcon}
-                    />
-                    <Tooltip
-                      title={modelOptionLabel(model)}
-                      mouseEnterDelay={0.4}
-                      placement="top"
-                    >
-                      <span className={styles.modelMenuLabel}>
-                        {modelOptionLabel(model)}
-                      </span>
-                    </Tooltip>
+                    <span className={styles.modelMenuTitle}>
+                      <Route size={16} aria-hidden />
+                      <span className={styles.modelMenuLabel}>{autoLabel}</span>
+                    </span>
+                    <span className={styles.modelMenuHint}>{autoHint}</span>
                   </button>
-                  {/* ACP model ids are the runner's catalog, not Octop models. */}
-                  {!managed && (
-                    <button
-                      type="button"
+                ) : null}
+                {filteredModels.map((model) => {
+                  const value = modelOptionValue(model);
+                  const active = selectedModel === value;
+                  const capability = model.reasoning_config;
+                  const summary = reasoningSummary(model, active);
+                  return (
+                    <div
+                      key={value}
                       className={cx(
-                        styles.modelMenuPrefer,
-                        preferredModelRef === value && styles.modelMenuPreferOn,
+                        styles.modelMenuRow,
+                        active && styles.modelMenuItemActive,
                       )}
-                      aria-label={
-                        preferredModelRef === value
-                          ? t("models.clearPreferred")
-                          : t("models.setAsPreferred")
-                      }
-                      disabled={preferredBusy}
-                      onClick={() =>
-                        void togglePreferredModel(
-                          value,
-                          modelOptionLabel(model),
-                        )
-                      }
                     >
-                      <Star
-                        size={14}
-                        fill={
-                          preferredModelRef === value ? "currentColor" : "none"
-                        }
-                      />
-                    </button>
-                  )}
-                  {capability && onReasoningChange && (
-                    <button
-                      type="button"
-                      className={styles.modelMenuReasoning}
-                      onClick={() => openModelReasoning(value)}
-                      aria-label={`${modelOptionLabel(model)} ${t(
-                        "chat.reasoningMode",
-                        "思考模式",
-                      )}`}
-                    >
-                      <Brain size={14} />
-                      {summary && <span>{summary}</span>}
-                      {capability.adapter !== "status_only" && (
-                        <ChevronRight size={15} />
+                      <button
+                        type="button"
+                        className={styles.modelMenuSelect}
+                        onClick={() => {
+                          modelChange?.(active ? null : value);
+                          closePlusMenu();
+                        }}
+                      >
+                        <img
+                          src={resolveModelLogo(model)}
+                          alt=""
+                          className={styles.modelMenuIcon}
+                        />
+                        <Tooltip
+                          title={modelOptionLabel(model)}
+                          mouseEnterDelay={0.4}
+                          placement="top"
+                        >
+                          <span className={styles.modelMenuLabel}>
+                            {modelOptionLabel(model)}
+                          </span>
+                        </Tooltip>
+                      </button>
+                      {/* ACP model ids are the runner's catalog, not Octop models. */}
+                      {!managed && (
+                        <button
+                          type="button"
+                          className={cx(
+                            styles.modelMenuPrefer,
+                            preferredModelRef === value &&
+                              styles.modelMenuPreferOn,
+                          )}
+                          aria-label={
+                            preferredModelRef === value
+                              ? t("models.clearPreferred")
+                              : t("models.setAsPreferred")
+                          }
+                          disabled={preferredBusy}
+                          onClick={() =>
+                            void togglePreferredModel(
+                              value,
+                              modelOptionLabel(model),
+                            )
+                          }
+                        >
+                          <Star
+                            size={14}
+                            fill={
+                              preferredModelRef === value
+                                ? "currentColor"
+                                : "none"
+                            }
+                          />
+                        </button>
                       )}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {!showAutoModel && filteredModels.length === 0 ? (
-              <div className={styles.skillPickerEmpty}>
-                {t("chat.modelPickerEmpty", "No matching models")}
-              </div>
-            ) : null}
+                      {capability && onReasoningChange && (
+                        <button
+                          type="button"
+                          className={styles.modelMenuReasoning}
+                          onClick={() => openModelReasoning(value)}
+                          aria-label={`${modelOptionLabel(model)} ${t(
+                            "chat.reasoningMode",
+                            "思考模式",
+                          )}`}
+                        >
+                          <Brain size={14} />
+                          {summary && <span>{summary}</span>}
+                          {capability.adapter !== "status_only" && (
+                            <ChevronRight size={15} />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {!showAutoModel && filteredModels.length === 0 ? (
+                  <div className={styles.skillPickerEmpty}>
+                    {t("chat.modelPickerEmpty", "No matching models")}
+                  </div>
+                ) : null}
               </>
             )}
           </div>

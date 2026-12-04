@@ -156,8 +156,8 @@
 +                    block for block in prompt_blocks if block.get("type") == "text"
 +                ]
              await self._apply_permission_mode(conversation, permission_mode, session_mode=session_mode)
-             conversation.client.start_prompt(on_message)
-             if not conversation.mcp_notice_sent:
+             await self._apply_model_option(conversation, model)
+             await self._apply_title(conversation, title)
 @@ -323,6 +328,8 @@
                  raise ACPSessionError(f"Protocol mismatch: {initialized.protocol_version}")
              capabilities = getattr(initialized, "agent_capabilities", None)

@@ -994,6 +994,7 @@ def test_build_harness_config_includes_cronjob_tools_when_cron_manager_set(
         "cronjob_delete",
         "cronjob_run_now",
         "search_knowledge",
+        "analyze_image",
         "octop_api",
     }
 
@@ -1005,7 +1006,7 @@ def test_build_harness_config_includes_search_knowledge_without_cron(
 
     cfg = manager._build_harness_config(_row(agent_id="AGT001"))
     assert cfg.tools is not None
-    assert {t.name for t in cfg.tools} == {"search_knowledge", "octop_api"}
+    assert {t.name for t in cfg.tools} == {"search_knowledge", "analyze_image", "octop_api"}
     assert any(isinstance(item, KnowledgeSearchHintMiddleware) for item in (cfg.middleware or []))
 
 

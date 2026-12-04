@@ -13,6 +13,7 @@ _TOKENS: dict[tuple[str, tuple[str, ...]], str] = {}
 
 _RESERVED = frozenset(
     {
+        "cronjob_now",
         "cronjob_list",
         "cronjob_get",
         "cronjob_create",

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from deepagents.backends.local_shell import LocalShellBackend
+from langchain_core.messages import ToolMessage
 from octop_harness.backends import resolve_backend
 from octop_harness.backends.workspace import BackendWorkspace
 
@@ -21,6 +22,7 @@ from octop.infra.gateway.media.ingress import AgentBackedMediaBackend
 from octop.infra.gateway.media.tool_media import (
     attachment_frames_from_tool_result,
     enrich_media_block_preview,
+    enrich_tool_result_for_dashboard,
     enrich_tool_result_with_backend,
     history_attachments_from_chunk,
     iter_media_blocks,
@@ -1080,6 +1082,53 @@ def test_history_attachments_keep_the_live_delivery_path() -> None:
         }
     ]
     assert merge_history_attachments(live, live) == live
+
+
+def _screenshot_message(shot: Path) -> ToolMessage:
+    return ToolMessage(
+        content=[
+            {
+                "type": "image",
+                "source": {"type": "url", "url": shot.as_uri(), "media_type": "image/png"},
+                "filename": shot.name,
+            },
+            {"type": "text", "text": f"Screenshot saved to {shot}"},
+        ],
+        tool_call_id="call-1",
+        name="browser_use",
+    )
+
+
+def test_enrich_for_dashboard_does_not_mutate_state_message() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        shot = Path(tmp) / "shot.png"
+        shot.write_bytes(b"IMG")
+        message = _screenshot_message(shot)
+        enriched = enrich_tool_result_for_dashboard(
+            {"type": "tool_result", "messages": [message]},
+            agent_id="agent-1",
+        )
+        out = enriched["messages"][0]
+        assert out is not message
+        assert out.content[0]["preview_url"].startswith("/api/agents/agent-1/media/preview")
+        assert message.content[0]["source"]["url"] == shot.as_uri()
+
+
+@pytest.mark.asyncio
+async def test_enrich_with_backend_does_not_mutate_state_message() -> None:
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as shots:
+        shot = Path(shots) / "harness.png"
+        shot.write_bytes(b"IMG")
+        message = _screenshot_message(shot)
+        enriched = await enrich_tool_result_with_backend(
+            {"type": "tool_result", "messages": [message]},
+            agent_id="agent-1",
+            workspace=_workspace(ws, virtual_mode=True),
+        )
+        out = enriched["messages"][0]
+        assert out is not message
+        assert out.content[0]["source"]["url"].startswith("/api/agents/agent-1/media/preview")
+        assert message.content[0]["source"]["url"] == shot.as_uri()
 
 
 def test_enrich_history_tool_media_skips_plain_text_inference_for_non_delivery_tools() -> None:

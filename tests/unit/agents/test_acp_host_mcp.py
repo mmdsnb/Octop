@@ -151,8 +151,8 @@ async def test_managed_turn_adds_cron_memory_and_plugins(monkeypatch: pytest.Mon
     assert "/api/internal/mcp/cron?token=" in specs["octop-cron"]["url"]
     assert "/api/internal/mcp/memory?token=" in specs["octop-memory"]["url"]
     assert "/api/internal/mcp/plugins?token=" in specs["octop-plugins"]["url"]
-    note = str(configurable.get("acp_prompt_note") or "")
-    assert "cronjob_create" in note
+    note = str(configurable.get("acp_system_prompt") or "")
+    assert "octop-cron" in note
     assert "CronCreate" in note
     assert "Asia/Shanghai" in note
 
@@ -176,6 +176,7 @@ async def test_disabled_managed_tools_are_left_off() -> None:
                 "memory": {"memory_enabled": True},
                 "tools_disabled": [
                     "send_file_to_user",
+                    "cronjob_now",
                     "cronjob_list",
                     "cronjob_get",
                     "cronjob_create",
@@ -195,6 +196,6 @@ async def test_disabled_managed_tools_are_left_off() -> None:
     assert "octop-files" not in specs
     assert "octop-cron" not in specs
     assert "octop-memory" in specs
-    note = str(configurable.get("acp_prompt_note") or "")
+    note = str(configurable.get("acp_system_prompt") or "")
     assert "send_file_to_user" not in note
     assert "cronjob_create" not in note

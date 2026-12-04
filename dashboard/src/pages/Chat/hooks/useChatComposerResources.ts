@@ -13,7 +13,13 @@ import { CONNECTORS_CHANGED_EVENT } from "../../Agent/Connectors/customMcpUtils"
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { useAgent } from "../../../context/AgentContext";
 import { useAcpSessionModes } from "../../../hooks/useAcpSessionModes";
+import { useAcpRunnerModels } from "../../../hooks/useAcpRunnerModels";
 import { isUnattendedSessionMode } from "../../../api/modules/acp";
+import {
+  acpModelOptions,
+  acpPickerValue,
+  acpRawValue,
+} from "../../../utils/acpModel";
 import { activeModelToRef } from "./useChatContextWindow";
 import {
   hasSavedConnectors,
@@ -82,15 +88,15 @@ export function useChatComposerResources(
   const expertDefaultMode = parseConversationMode(
     expert?.config?.conversation_mode,
   );
+  const isManagedExpert = expert?.kind === "managed";
   const expertYolo =
-    expert?.kind === "managed" &&
-    expert.config?.managed_permission_mode === "yolo";
+    isManagedExpert && expert?.config?.managed_permission_mode === "yolo";
   const managedRunner =
-    expert?.kind === "managed" &&
-    typeof expert.config?.managed_runner === "string"
+    isManagedExpert && typeof expert?.config?.managed_runner === "string"
       ? expert.config.managed_runner
       : "";
   const sessionModes = useAcpSessionModes(managedRunner);
+  const acpModels = useAcpRunnerModels(managedRunner);
   const pinnedSessionMode =
     typeof expert?.config?.managed_session_mode === "string"
       ? expert.config.managed_session_mode.trim()
@@ -105,7 +111,17 @@ export function useChatComposerResources(
   // the shadow row). Team hosts still have no connectors.
   const expertMcpServers = teamHost ? [] : expert?.mcp_servers;
   const expertKnowledgeBaseIds = expert?.knowledge_base_ids;
-  const expertDefaultModel = (expert?.default_model || "").trim() || null;
+  // Managed experts pick from the runner's ACP catalog, not the provider list.
+  const expertDefaultModel = isManagedExpert
+    ? acpPickerValue(
+        typeof expert?.config?.managed_model === "string"
+          ? expert.config.managed_model
+          : "",
+      ) || null
+    : (expert?.default_model || "").trim() || null;
+  const stickyModelValue = isManagedExpert
+    ? acpPickerValue(stickyModel) || null
+    : stickyModel ?? null;
   const expertMcpKey = (expertMcpServers ?? []).join("\0");
   const expertKbKey = (expertKnowledgeBaseIds ?? []).join("\0");
   const isNewSession = !activeThreadId || isPendingThread(activeThreadId);
@@ -193,12 +209,12 @@ export function useChatComposerResources(
       ? conversationOverrides[activeThreadId]
       : undefined;
     setSelectedModel(
-      local ? local.model : stickyModel || expertDefaultModel || null,
+      local ? local.model : stickyModelValue || expertDefaultModel || null,
     );
   }, [
     resolvedAgentId,
     activeThreadId,
-    stickyModel,
+    stickyModelValue,
     expertDefaultModel,
     conversationOverrides,
   ]);
@@ -482,6 +498,18 @@ export function useChatComposerResources(
   ]);
 
   useEffect(() => {
+    if (isManagedExpert) {
+      // The runner decides which models exist; Octop providers do not apply.
+      setModelCatalog(
+        acpModels.ready
+          ? {
+              agentId: resolvedAgentId,
+              models: acpModelOptions(acpModels.models),
+            }
+          : null,
+      );
+      return;
+    }
     let cancelled = false;
     let latestRequest = 0;
     setModelCatalog(null);
@@ -504,7 +532,7 @@ export function useChatComposerResources(
       cancelled = true;
       window.removeEventListener("focus", onFocus);
     };
-  }, [resolvedAgentId]);
+  }, [resolvedAgentId, isManagedExpert, acpModels]);
 
   useEffect(() => {
     let cancelled = false;
@@ -596,7 +624,8 @@ export function useChatComposerResources(
         !isPendingThread(activeThreadId)
       ) {
         void octopThreadsApi.patch(resolvedAgentId, activeThreadId, {
-          model_ref: model,
+          // Managed threads store the runner's raw ACP id, not the picker ref.
+          model_ref: isManagedExpert ? acpRawValue(model) || null : model,
           reasoning_mode: nextMode,
           reasoning_effort: nextEffort,
         });
@@ -605,6 +634,7 @@ export function useChatComposerResources(
     [
       activeThreadId,
       availableModels,
+      isManagedExpert,
       modelReasoning,
       persistThreadSettings,
       resolvedAgentId,
@@ -617,10 +647,12 @@ export function useChatComposerResources(
   // omits it — shared and peer experts must still show that default.
   useEffect(() => {
     if (!modelsReady) return;
+    // A failed or empty ACP probe is not proof that the stored id is gone.
+    if (isManagedExpert && availableModels.length === 0) return;
     const local = activeThreadId
       ? conversationOverrides[activeThreadId]
       : undefined;
-    const override = local ? local.model : stickyModel || null;
+    const override = local ? local.model : stickyModelValue || null;
     if (
       override &&
       override !== expertDefaultModel &&
@@ -632,11 +664,12 @@ export function useChatComposerResources(
     }
   }, [
     activeThreadId,
-    stickyModel,
+    stickyModelValue,
     expertDefaultModel,
     conversationOverrides,
     availableModels,
     modelsReady,
+    isManagedExpert,
     handleModelChange,
   ]);
 
@@ -757,6 +790,9 @@ export function useChatComposerResources(
     chatKnowledgeBases,
     availableModels,
     modelsReady,
+    modelCatalogLoading: isManagedExpert && acpModels.loading,
+    modelCatalogError: isManagedExpert && acpModels.error,
+    reloadModelCatalog: acpModels.reload,
     activeModelRef,
     preferredModel,
     handleConnectorsChange,

@@ -54,6 +54,20 @@ export interface AcpSessionMode {
   hint_en: string;
 }
 
+export interface AcpRunnerModel {
+  value: string;
+  name: string;
+  description?: string;
+}
+
+export interface AcpRunnerModelsResult {
+  ok: boolean;
+  runner: string;
+  models: AcpRunnerModel[];
+  current: string | null;
+  reason: string;
+}
+
 export function acpSessionModeText(
   mode: AcpSessionMode,
   language: string,
@@ -113,6 +127,12 @@ export const acpApi = {
   sessionModes: (runner: string) =>
     request<{ runner: string; modes: AcpSessionMode[] }>(
       `/acp/session-modes?runner=${encodeURIComponent(runner)}`,
+    ),
+
+  /** Model options the runner itself publishes over ACP. */
+  models: (runner: string) =>
+    request<AcpRunnerModelsResult>(
+      `/acp/models?runner=${encodeURIComponent(runner)}`,
     ),
 
   getRunner: (runnerName: string) =>

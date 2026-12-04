@@ -22,8 +22,10 @@ _TOKENS: dict[str, str] = {}
 _TOOL = {
     "name": _DELIVERY,
     "description": (
-        "Send an existing workspace file to the user in this chat and on "
-        "connected messaging channels. Pass the path the file was written to."
+        "Deliver a file from the workspace to the user in this chat and on "
+        "connected messaging channels. Call this whenever the user should "
+        "receive or download a file (image, report, archive, export, "
+        "generated artifact) instead of only printing its path."
     ),
     "inputSchema": {
         "type": "object",

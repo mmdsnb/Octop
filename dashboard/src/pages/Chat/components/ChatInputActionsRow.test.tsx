@@ -201,7 +201,7 @@ describe("ChatInputActionsRow plus menu", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps connector and knowledge pickers for a managed expert", () => {
+  it("keeps connector, knowledge, and model pickers for a managed expert", async () => {
     render(
       <MemoryRouter>
         <ChatInputActionsRow
@@ -235,9 +235,49 @@ describe("ChatInputActionsRow plus menu", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByLabelText("connectors.chatPicker")).toBeInTheDocument();
-    expect(screen.getByLabelText("chat.knowledgePicker")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    // Three pickers no longer fit inline, so they live in the plus menu.
+    fireEvent.click(screen.getByTestId("composer-plus"));
+    expect(
+      await screen.findByText("connectors.chatPicker"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("chat.knowledgePicker")).toBeInTheDocument();
+    expect(screen.getByText("Model")).toBeInTheDocument();
+  });
+
+  it("shows a loading state while the ACP catalog is fetched", async () => {
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          availableModels={[]}
+          modelCatalogLoading
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByLabelText("Model"));
+    expect(await screen.findByTestId("model-menu-loading")).toBeInTheDocument();
+  });
+
+  it("offers a retry when the ACP catalog fails to load", async () => {
+    const onReloadModels = vi.fn();
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          availableModels={[]}
+          modelCatalogError
+          onReloadModels={onReloadModels}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByLabelText("Model"));
+    expect(await screen.findByTestId("model-menu-error")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(onReloadModels).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the expert picker for a managed expert", () => {

@@ -55,6 +55,7 @@ class BuiltinToolEntry:
 MANAGED_FILE_TOOLS: tuple[str, ...] = ("send_file_to_user",)
 MANAGED_MEMORY_TOOLS: tuple[str, ...] = ("memory_search", "memory_get", "memory_save")
 MANAGED_CRON_TOOLS: tuple[str, ...] = (
+    "cronjob_now",
     "cronjob_list",
     "cronjob_get",
     "cronjob_create",
@@ -71,6 +72,9 @@ MANAGED_BUILTIN_TOOLS: frozenset[str] = frozenset(
     + MANAGED_KNOWLEDGE_TOOLS
     + MANAGED_AGENT_TOOLS
 )
+# Attached only through the ACP loopback servers, never mounted on a native
+# harness config, so native tool settings must not offer toggles for them.
+MANAGED_ONLY_TOOLS: frozenset[str] = frozenset({"cronjob_now"})
 
 
 # Runtime tool names exposed in the tool-settings dialog (MCP excluded).
@@ -109,6 +113,7 @@ BUILTIN_TOOL_CATALOG: tuple[BuiltinToolEntry, ...] = (
     BuiltinToolEntry("memory_save", "memory"),
     BuiltinToolEntry("acp_runner", "misc"),
     # Octop host tools
+    BuiltinToolEntry("cronjob_now", "cron"),
     BuiltinToolEntry("cronjob_list", "cron"),
     BuiltinToolEntry("cronjob_get", "cron"),
     BuiltinToolEntry("cronjob_create", "cron"),
@@ -266,6 +271,7 @@ __all__ = [
     "MANAGED_FILE_TOOLS",
     "MANAGED_KNOWLEDGE_TOOLS",
     "MANAGED_MEMORY_TOOLS",
+    "MANAGED_ONLY_TOOLS",
     "managed_builtin_available",
     "BuiltinToolEntry",
     "CRITICAL_TOOLS",

@@ -7,7 +7,6 @@ Uses ``agent.workspace`` via :mod:`.backend_files` —
 from __future__ import annotations
 
 import base64
-import contextlib
 import json
 import logging
 import mimetypes
@@ -436,6 +435,18 @@ def enrich_tool_message_content(content: Any, *, agent_id: str) -> Any:
     )
 
 
+def _dashboard_message_copy(message: Any, content: Any) -> Any:
+    """Copy a message for dashboard projection, leaving the live state message intact.
+
+    Harness inlines screenshot bytes by reading ``source.url`` back as ``file://``;
+    rewriting that URL on the state message degrades the image to a text placeholder
+    before the model ever sees it.
+    """
+    if isinstance(message, dict):
+        return {**message, "content": content}
+    return message.model_copy(update={"content": content})
+
+
 def enrich_tool_result_for_dashboard(
     chunk: dict[str, Any],
     *,
@@ -460,8 +471,7 @@ def enrich_tool_result_for_dashboard(
             content = getattr(message, "content", None)
             enriched = enrich_tool_message_content(content, agent_id=agent_id)
             if enriched is not content:
-                with contextlib.suppress(AttributeError):
-                    message.content = enriched
+                message = _dashboard_message_copy(message, enriched)
             out_messages.append(message)
 
     out = dict(chunk)
@@ -502,9 +512,7 @@ async def enrich_tool_result_with_backend(
                         msg_copy["content"] = plain_enriched
                         out_messages.append(msg_copy)
                     else:
-                        with contextlib.suppress(AttributeError):
-                            message.content = plain_enriched
-                        out_messages.append(message)
+                        out_messages.append(_dashboard_message_copy(message, plain_enriched))
                     continue
 
         enriched = await _amap_content_blocks(
@@ -519,9 +527,7 @@ async def enrich_tool_result_with_backend(
             msg_copy["content"] = enriched
             out_messages.append(msg_copy)
         else:
-            with contextlib.suppress(AttributeError):
-                message.content = enriched
-            out_messages.append(message)
+            out_messages.append(_dashboard_message_copy(message, enriched))
 
     out = dict(chunk)
     out["messages"] = out_messages

@@ -71,6 +71,8 @@ _SESSION_TARGET_HELP = (
 
 _CRONJOB_CREATE_DESC = (
     "Create a scheduled cron job on the current channel (QQ/WeChat/dashboard/…). "
+    "Prefer this over any session-local CronCreate/CronDelete/CronList: those never "
+    "appear in the task list. "
     "name is required: a short label for the job list. "
     f"session_target: {_SESSION_TARGET_HELP} "
     f"task_type: {_TASK_TYPE_HELP} "
@@ -86,6 +88,7 @@ _CRONJOB_CREATE_DESC = (
 
 _CRONJOB_UPDATE_DESC = (
     "Update an existing cron job (trigger, prompt, enabled, task_type, session_target, …). "
+    "Prefer this over any session-local CronCreate/CronDelete/CronList. "
     f"session_target: {_SESSION_TARGET_HELP} "
     f"task_type: {_TASK_TYPE_HELP} "
     f"trigger: {_TRIGGER_HELP}"
@@ -175,9 +178,27 @@ def _err(exc: Exception) -> str:
     return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
-def build_cronjob_tools(cron_manager: CronManager) -> list[StructuredTool]:
-    """Return built-in cron management tools (not MCP — wired via HarnessAgentConfig.tools)."""
+def build_cronjob_tools(
+    cron_manager: CronManager, *, include_now: bool = False
+) -> list[StructuredTool]:
+    """Return built-in cron management tools (not MCP — wired via HarnessAgentConfig.tools).
+
+    ``include_now`` also exposes ``cronjob_now``: managed ACP runners get no live
+    clock in their session prompt, so they ask for the server time through it.
+    """
     mgr = cron_manager
+
+    async def cronjob_now() -> str:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        timezone_name = str(getattr(mgr, "_timezone", "") or "UTC")
+        try:
+            now = datetime.now(ZoneInfo(timezone_name))
+        except ZoneInfoNotFoundError:
+            now = datetime.now().astimezone()
+            timezone_name = str(now.tzinfo or "UTC")
+        return _ok({"now": now.isoformat(timespec="seconds"), "timezone": timezone_name})
 
     async def cronjob_list(include_disabled: bool = True) -> str:
         try:
@@ -416,35 +437,51 @@ def build_cronjob_tools(cron_manager: CronManager) -> list[StructuredTool]:
         except Exception as exc:
             return _err(exc)
 
-    return [
-        StructuredTool.from_function(
-            coroutine=cronjob_list,
-            name="cronjob_list",
-            description="List scheduled cron jobs for the current agent.",
-        ),
-        StructuredTool.from_function(
-            coroutine=cronjob_get,
-            name="cronjob_get",
-            description="Get details of one cron job by id.",
-        ),
-        StructuredTool.from_function(
-            coroutine=cronjob_create,
-            name="cronjob_create",
-            description=_CRONJOB_CREATE_DESC,
-        ),
-        StructuredTool.from_function(
-            coroutine=cronjob_update,
-            name="cronjob_update",
-            description=_CRONJOB_UPDATE_DESC,
-        ),
-        StructuredTool.from_function(
-            coroutine=cronjob_delete,
-            name="cronjob_delete",
-            description="Delete a cron job by id.",
-        ),
-        StructuredTool.from_function(
-            coroutine=cronjob_run_now,
-            name="cronjob_run_now",
-            description="Trigger one immediate run of a cron job.",
-        ),
-    ]
+    tools: list[StructuredTool] = []
+    if include_now:
+        tools.append(
+            StructuredTool.from_function(
+                coroutine=cronjob_now,
+                name="cronjob_now",
+                description=(
+                    "Current date and time on the Octop server, in the timezone cron "
+                    "triggers use. Call this before computing a relative schedule "
+                    "(e.g. 'in 20 minutes') or a one-off date."
+                ),
+            )
+        )
+    tools.extend(
+        [
+            StructuredTool.from_function(
+                coroutine=cronjob_list,
+                name="cronjob_list",
+                description="List scheduled cron jobs for the current agent.",
+            ),
+            StructuredTool.from_function(
+                coroutine=cronjob_get,
+                name="cronjob_get",
+                description="Get details of one cron job by id.",
+            ),
+            StructuredTool.from_function(
+                coroutine=cronjob_create,
+                name="cronjob_create",
+                description=_CRONJOB_CREATE_DESC,
+            ),
+            StructuredTool.from_function(
+                coroutine=cronjob_update,
+                name="cronjob_update",
+                description=_CRONJOB_UPDATE_DESC,
+            ),
+            StructuredTool.from_function(
+                coroutine=cronjob_delete,
+                name="cronjob_delete",
+                description="Delete a cron job by id.",
+            ),
+            StructuredTool.from_function(
+                coroutine=cronjob_run_now,
+                name="cronjob_run_now",
+                description="Trigger one immediate run of a cron job.",
+            ),
+        ]
+    )
+    return tools

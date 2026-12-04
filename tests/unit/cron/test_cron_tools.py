@@ -64,6 +64,13 @@ def _tool_by_name(tools: list, name: str):
     raise KeyError(name)
 
 
+def test_cronjob_now_only_for_managed_runners(tmp_path: Path) -> None:
+    mgr = _make_manager(_make_services(tmp_path))
+    assert "cronjob_now" not in {tool.name for tool in build_cronjob_tools(mgr)}
+    managed = build_cronjob_tools(mgr, include_now=True)
+    assert "cronjob_now" in {tool.name for tool in managed}
+
+
 def test_cronjob_create_describes_script_jobs(tmp_path: Path) -> None:
     services = _make_services(tmp_path)
     create = _tool_by_name(build_cronjob_tools(_make_manager(services)), "cronjob_create")

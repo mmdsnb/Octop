@@ -30,7 +30,10 @@ from typing import TYPE_CHECKING
 
 from octop.infra.gateway.media.attachment_hints import is_preview_media_type
 from octop.infra.gateway.media.constants import OUTBOUND_DIR
-from octop.infra.utils.browser_media import legacy_harness_screenshots_dir
+from octop.infra.utils.browser_media import (
+    legacy_harness_screenshots_dir,
+    octop_browser_screenshots_dir,
+)
 from octop.infra.utils.paths import PathLayout
 
 if TYPE_CHECKING:
@@ -253,9 +256,14 @@ def _resolve_allowed_abs_path(abs_path: str, *, workspace: Path) -> str | None:
                 return resolved
         except OSError:
             pass
-    # Any file already inside the agent workspace (or legacy screenshots dir)
-    # is previewable without duplicating into outbound/.
-    allowed_prefixes = tuple(_dir_prefix(root) for root in (ws_real, shots_real) if root)
+    # Any file already inside the agent workspace (or either screenshots dir) is
+    # previewable without duplicating into outbound/. octop-browser writes to
+    # ~/.octop-browser/screenshots now; legacy ~/.harness-browser stays allowed.
+    roots = [ws_real, shots_real]
+    octop_shots = octop_browser_screenshots_dir()
+    if octop_shots is not None:
+        roots.append(os.path.realpath(os.fspath(octop_shots)))
+    allowed_prefixes = tuple(_dir_prefix(root) for root in roots if root)
     if allowed_prefixes and resolved.startswith(allowed_prefixes):
         return resolved
     return None

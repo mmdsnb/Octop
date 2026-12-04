@@ -74,6 +74,11 @@ class ManagedCreateBody(BaseModel):
     knowledge_base_ids: list[str] | None = None
     mcp_servers: list[str] | None = None
     permission_mode: Literal["ask", "yolo"] = "ask"
+    acp_model: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Model value the runner published via ACP configOptions (empty = runner default)",
+    )
     session_mode: str | None = Field(
         default=None,
         max_length=64,
@@ -179,6 +184,9 @@ async def create_managed_agent(
     }
     if session_mode:
         config["managed_session_mode"] = session_mode
+    model = (body.acp_model or "").strip()
+    if model:
+        config["managed_model"] = model
     apply_enable_trajectory(config, body.enable_trajectory)
     apply_managed_backend(config)
     pin_managed_runtime(config)

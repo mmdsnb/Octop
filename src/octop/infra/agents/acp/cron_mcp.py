@@ -44,7 +44,7 @@ async def handle_cron_mcp(
 ) -> dict[str, Any]:
     from octop.infra.cron.tools import build_cronjob_tools
 
-    tools = build_cronjob_tools(cron_manager) if cron_manager is not None else []
+    tools = build_cronjob_tools(cron_manager, include_now=True) if cron_manager is not None else []
     if scope.tools:
         allowed = set(scope.tools)
         tools = [tool for tool in tools if str(getattr(tool, "name", "")) in allowed]

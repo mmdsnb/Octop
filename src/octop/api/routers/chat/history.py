@@ -58,6 +58,24 @@ def _agent_config(server: Any, agent_id: str) -> dict[str, Any]:
     return config
 
 
+async def _sync_managed_title(server: Any, agent_id: str, thread_id: str) -> None:
+    """Push a rename onto the live ACP session instead of waiting for a turn."""
+    if _agent_config(server, agent_id).get("kind") != "managed":
+        return
+    registry = server.app_runtime.gateway.thread_registry
+    row = registry.get_thread(thread_id)
+    title = (getattr(row, "title", None) or "").strip()
+    if not title:
+        return
+    from octop_harness.acp import service as acp_service  # noqa: PLC0415
+
+    # ``set_thread_title`` comes from deploy/docker/patches/acp-model-harness.patch;
+    # resolve via getattr so mypy and unpatched CI venvs stay clean.
+    set_thread_title = getattr(acp_service, "set_thread_title", None)
+    if callable(set_thread_title):
+        await set_thread_title(thread_id, title)
+
+
 def _managed_yolo_default(server: Any, agent_id: str) -> bool:
     from octop.infra.agents.managed import read_managed_permission_mode
 
@@ -707,6 +725,7 @@ async def patch_thread(
         registry.set_contributed(thread_id, bool(body.contributed))
     if body.title is not None:
         registry.update_title(thread_id, body.title)
+        await _sync_managed_title(server, agent_id, thread_id)
     if body.pinned is not None:
         registry.set_pinned(thread_id, body.pinned)
     model_ref: str | None | object = ...
@@ -716,8 +735,11 @@ async def patch_thread(
     pending_plan_path: str | None | object = ...
     if "model_ref" in body.model_fields_set:
         model_ref = (body.model_ref or "").strip() or None
+        # Managed experts store the runner's own ACP model value here.
+        managed = _agent_config(server, agent_id).get("kind") == "managed"
         if (
             model_ref is not None
+            and not managed
             and not server.app_runtime.agent_registry.providers.is_model_ref_usable(model_ref)
         ):
             raise OctopError(
@@ -726,6 +748,7 @@ async def patch_thread(
             )
         if (
             model_ref is not None
+            and not managed
             and not server.app_runtime.agent_registry.model_ref_allowed_for_user(
                 user.id,
                 model_ref,

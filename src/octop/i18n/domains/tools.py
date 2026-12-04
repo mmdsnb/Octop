@@ -25,6 +25,7 @@ HITL_TOOL_EXCLUDE: frozenset[str] = frozenset(
         # Knowledge base
         "search_knowledge",
         # Cron
+        "cronjob_now",
         "cronjob_list",
         "cronjob_get",
         "cronjob_create",

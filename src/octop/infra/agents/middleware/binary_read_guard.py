@@ -1,7 +1,7 @@
-"""Block ``read_file`` on non-image binaries and unlabeled inbound attachments.
+"""Block ``read_file`` on binary files, images, and unlabeled inbound attachments.
 
-Images stay on the deepagents ``read_file`` path, which returns them to the
-model as multimodal content blocks.
+Images are inspected through ``analyze_image`` instead so pixels do not land in
+tool-result state (OpenAI chat-completions ``tool`` messages drop image parts).
 """
 
 from __future__ import annotations
@@ -19,11 +19,9 @@ from langgraph.types import Command
 logger = logging.getLogger(__name__)
 
 _READ_FILE_TOOL = "read_file"
-# Extensions deepagents ``read_file`` returns as image content blocks.
-_VISION_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif"})
-# Known non-image binaries only. ``read_file`` would otherwise paste the raw
-# bytes into the model context. Image extensions are absent on purpose:
-# deepagents returns those as multimodal image blocks.
+_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".heif"})
+# Known binaries only. ``read_file`` would otherwise paste raw bytes into the
+# model context or emit tool-message image blocks.
 _BLOCKED_EXTENSIONS = frozenset(
     {
         ".pdf",
@@ -101,17 +99,6 @@ def read_file_block_reason(path: str, *, media_type: str = "") -> str | None:
         return None
     normalized_media_type = media_type.split(";", 1)[0].strip().lower()
     ext = _extension(path)
-    # Let deepagents turn these into multimodal image blocks instead of
-    # forcing the model to inspect pixels with a shell script.
-    if ext in _VISION_IMAGE_EXTENSIONS:
-        return None
-    if normalized_media_type in _BINARY_MEDIA_TYPES or normalized_media_type.startswith(
-        ("audio/", "video/")
-    ):
-        return (
-            f"read_file blocked for binary attachment `{path}`. "
-            "Use execute_shell_command or the matching skill instead."
-        )
     if ext == ".pdf":
         return (
             f"read_file blocked for binary PDF `{path}`. "
@@ -120,6 +107,15 @@ def read_file_block_reason(path: str, *, media_type: str = "") -> str | None:
     if ext in _BLOCKED_EXTENSIONS:
         return (
             f"read_file blocked for binary file `{path}`. "
+            "Use execute_shell_command or the matching skill instead."
+        )
+    if ext in _IMAGE_EXTENSIONS or normalized_media_type.startswith("image/"):
+        return f"read_file blocked for binary image `{path}`. Use analyze_image instead."
+    if normalized_media_type in _BINARY_MEDIA_TYPES or normalized_media_type.startswith(
+        ("audio/", "video/")
+    ):
+        return (
+            f"read_file blocked for binary attachment `{path}`. "
             "Use execute_shell_command or the matching skill instead."
         )
     if (
@@ -172,11 +168,7 @@ def _attachment_media_type(request: ToolCallRequest, path: str) -> str:
 
 
 class BinaryReadGuardMiddleware(AgentMiddleware[Any, Any]):
-    """Reject read_file on PDF, Office, and other non-image binaries.
-
-    Image files continue into deepagents ``read_file``, which returns them as
-    multimodal content for the model.
-    """
+    """Reject read_file on PDF, Office, images, and other binary attachments."""
 
     async def awrap_tool_call(
         self,

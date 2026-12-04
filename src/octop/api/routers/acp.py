@@ -189,6 +189,28 @@ async def acp_session_modes(
     return {"runner": runner.strip(), "modes": [row.to_dict() for row in rows]}
 
 
+@router.get("/acp/models", summary="Model options for one ACP runner")
+async def acp_runner_model_options(
+    runner: str,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    """Models this underlying agent publishes through ACP ``configOptions``."""
+    from octop.infra.agents.settings.acp_host import acp_runner_models
+
+    name = runner.strip()
+    runners = _registry(server).acp_settings.load_runners(user.id)
+    spec = runners.get(name)
+    if not isinstance(spec, dict) or not spec.get("enabled"):
+        raise OctopError(ErrorCode.NOT_FOUND, f"ACP runner {name!r} is not enabled", status=404)
+    return await acp_runner_models(
+        runner=name,
+        command=str(spec.get("command") or ""),
+        args=[str(item) for item in spec.get("args") or []],
+        env={str(key): str(value) for key, value in (spec.get("env") or {}).items()},
+    )
+
+
 @router.put("/acp", summary="Update global ACP runners")
 async def put_global_acp_runners(
     body: ACPRunnersBody,

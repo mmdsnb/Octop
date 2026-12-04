@@ -633,7 +633,7 @@ async def test_managed_turn_adds_one_host_workspace_mcp() -> None:
     specs = request["configurable"]["acp_mcp_servers"]
     assert "octop-team-workspace" in specs
     assert "/api/internal/mcp/team-workspace?token=" in specs["octop-team-workspace"]["url"]
-    note = request["configurable"]["acp_prompt_note"]
+    note = request["configurable"]["acp_system_prompt"]
     assert "octop-files" not in specs
     assert "octop-team-workspace" in note
     assert "/host/ws" in note

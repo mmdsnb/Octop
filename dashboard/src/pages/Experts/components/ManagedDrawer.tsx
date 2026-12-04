@@ -12,6 +12,7 @@ import {
   permissionForSessionMode,
 } from "../../../api/modules/acp";
 import { useAcpSessionModes } from "../../../hooks/useAcpSessionModes";
+import { useAcpRunnerModels } from "../../../hooks/useAcpRunnerModels";
 import { skillPackagesApi } from "../../../api/modules/skillPackages";
 import {
   managedAgentsApi,
@@ -76,6 +77,7 @@ interface FormValues {
   mcp_servers?: string[];
   permission_mode?: boolean;
   session_mode?: string;
+  acp_model?: string;
 }
 
 function storedColor(palette: string): string {
@@ -150,6 +152,12 @@ export default function ManagedDrawer({
   const watchedAgentId = Form.useWatch("agent_id", form);
   const watchedRunner = Form.useWatch("runner", form);
   const sessionModes = useAcpSessionModes(watchedRunner);
+  const runnerModels = useAcpRunnerModels(watchedRunner);
+
+  useEffect(() => {
+    // The previous runner's model id means nothing to the new one.
+    form.setFieldValue("acp_model", "");
+  }, [form, watchedRunner]);
 
   useEffect(() => {
     if (!open || sessionModes.length === 0) return;
@@ -290,6 +298,9 @@ export default function ManagedDrawer({
         ),
         ...(sessionModes.length > 0 && values.session_mode
           ? { session_mode: values.session_mode }
+          : {}),
+        ...(runnerModels.models.length > 0 && values.acp_model
+          ? { acp_model: values.acp_model }
           : {}),
         skill_package_ids: values.skill_package_ids ?? [],
         knowledge_base_ids: values.knowledge_base_ids ?? [],
@@ -522,6 +533,23 @@ export default function ManagedDrawer({
                   value: mode.id,
                   label: acpSessionModeText(mode, i18n.language, "name"),
                   title: acpSessionModeText(mode, i18n.language, "hint"),
+                }))}
+              />
+            </Form.Item>
+          ) : null}
+          {runnerModels.models.length > 0 ? (
+            <Form.Item
+              name="acp_model"
+              label={t("experts.managed.model")}
+              tooltip={t("experts.managed.modelHint")}
+            >
+              <Select
+                allowClear
+                placeholder={t("experts.managed.modelDefault")}
+                options={runnerModels.models.map((model) => ({
+                  value: model.value,
+                  label: model.name || model.value,
+                  title: model.description || model.value,
                 }))}
               />
             </Form.Item>

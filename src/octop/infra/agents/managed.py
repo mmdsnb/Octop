@@ -286,3 +286,13 @@ def preserve_managed_config(config: dict[str, Any], previous: dict[str, Any]) ->
         if isinstance(previous_session, str) and previous_session.strip():
             config["managed_session_mode"] = previous_session.strip()
     _keep_offered_session_mode(config)
+    if "managed_model" not in config:
+        previous_model = previous.get("managed_model")
+        if isinstance(previous_model, str) and previous_model.strip():
+            config["managed_model"] = previous_model.strip()
+    model_raw = config.get("managed_model")
+    model_text = model_raw.strip() if isinstance(model_raw, str) else ""
+    if model_text:
+        config["managed_model"] = model_text
+    else:
+        config.pop("managed_model", None)

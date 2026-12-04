@@ -81,6 +81,20 @@ def test_preserve_drops_a_session_mode_the_runner_does_not_offer() -> None:
     assert restored["managed_session_mode"] == "plan"
 
 
+def test_preserve_keeps_the_chosen_acp_model() -> None:
+    blank = {"managed_runner": "opencode", "managed_model": "  "}
+    preserve_managed_config(blank, {"managed_model": "gpt-5"})
+    assert "managed_model" not in blank
+
+    kept = {"managed_runner": "opencode", "managed_model": " gpt-5 "}
+    preserve_managed_config(kept, {})
+    assert kept["managed_model"] == "gpt-5"
+
+    restored: dict[str, Any] = {"managed_runner": "opencode"}
+    preserve_managed_config(restored, {"managed_model": "gpt-5"})
+    assert restored["managed_model"] == "gpt-5"
+
+
 def test_preserve_keeps_an_enabled_memory_setting() -> None:
     config = {"memory": {"memory_enabled": True, "memory_capture_enabled": True}}
     preserve_managed_config(config, {"managed_runner": "opencode"})

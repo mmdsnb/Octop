@@ -1,4 +1,4 @@
-"""@mentions on a managed turn become a prompt note and an ask_agent call."""
+"""@mentions on a managed turn reach ask_agent; no prompt note is added."""
 
 from __future__ import annotations
 
@@ -8,43 +8,7 @@ from typing import Any
 import pytest
 
 from octop.infra.agents.acp.agents_mcp import handle_agents_mcp
-from octop.infra.agents.acp.delegation import AgentScope, delegation_note_for
-
-
-def test_punctuated_mention_still_names_the_expert() -> None:
-    note = delegation_note_for(
-        "请@分析师，看一下",
-        experts=[("分析师", "财务")],
-        subagents=[],
-        locale="zh",
-    )
-    assert note is not None
-    assert "ask_agent" in note
-    assert "@分析师" in note
-
-
-def test_expert_mention_asks_the_agent_to_call_ask_agent() -> None:
-    note = delegation_note_for(
-        "请 @分析师 看一下",
-        experts=[("分析师", "财务")],
-        subagents=[("分析师", "同名子智能体")],
-        locale="zh",
-    )
-    assert note is not None
-    assert "ask_agent" in note
-    assert "子智能体" not in note
-
-
-def test_subagent_mention_asks_for_delegation() -> None:
-    note = delegation_note_for(
-        "@researcher 查一下",
-        experts=[],
-        subagents=[("researcher", "查资料")],
-        locale="en",
-    )
-    assert note is not None
-    assert "@researcher" in note
-    assert "Delegate" in note
+from octop.infra.agents.acp.delegation import AgentScope
 
 
 @pytest.mark.asyncio
@@ -80,7 +44,7 @@ async def test_ask_agent_returns_the_peer_answer() -> None:
 
 
 @pytest.mark.asyncio
-async def test_managed_turn_attaches_experts_and_stores_the_note() -> None:
+async def test_managed_turn_attaches_experts_without_a_prompt_note() -> None:
     from octop.infra.agents.acp.turn import attach_managed_turn
 
     class Entry:
@@ -121,6 +85,4 @@ async def test_managed_turn_attaches_experts_and_stores_the_note() -> None:
     assert set(specs) == {"octop-agents", "octop-files"}
     assert specs["octop-agents"]["transport"] == "http"
     assert "/api/internal/mcp/agents?token=" in specs["octop-agents"]["url"]
-    note = configurable["acp_prompt_note"]
-    assert isinstance(note, str)
-    assert "@researcher" in note
+    assert "acp_system_prompt" not in configurable

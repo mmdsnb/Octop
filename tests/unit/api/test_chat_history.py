@@ -631,3 +631,85 @@ async def test_shared_thread_hitl_resume_skips_user_filter(
         server=server,
     )
     assert store.resolve_pending_for_thread.call_args.kwargs["user_id"] == 2
+
+
+@pytest.mark.asyncio
+async def test_rename_syncs_managed_expert_title_to_the_live_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import octop_harness.acp.service as acp_service
+
+    calls: list[tuple[str, str]] = []
+
+    async def sync(thread_id: str, title: str) -> bool:
+        calls.append((thread_id, title))
+        return True
+
+    monkeypatch.setattr(acp_service, "set_thread_title", sync, raising=False)
+    monkeypatch.setattr(history_mod, "_agent_config", lambda *_a, **_k: {"kind": "managed"})
+    server = MagicMock()
+    server.app_runtime.gateway.thread_registry.get_thread.return_value = SimpleNamespace(
+        title="  新名字  "
+    )
+
+    await history_mod._sync_managed_title(server, "agt_1", "thr_1")
+
+    assert calls == [("thr_1", "新名字")]
+
+
+@pytest.mark.asyncio
+async def test_rename_leaves_other_experts_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import octop_harness.acp.service as acp_service
+
+    calls: list[tuple[str, str]] = []
+
+    async def sync(thread_id: str, title: str) -> bool:
+        calls.append((thread_id, title))
+        return True
+
+    monkeypatch.setattr(acp_service, "set_thread_title", sync, raising=False)
+    monkeypatch.setattr(history_mod, "_agent_config", lambda *_a, **_k: {"kind": "expert"})
+    server = MagicMock()
+
+    await history_mod._sync_managed_title(server, "agt_1", "thr_1")
+
+    assert calls == []
+    server.app_runtime.gateway.thread_registry.get_thread.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_patch_thread_pushes_the_rename_to_the_runner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from octop.api.routers.chat.models import RenameThreadBody
+
+    row = MagicMock(
+        agent_id="agt_1",
+        user_id=1,
+        title="old",
+        pinned=False,
+        contributed=False,
+        model_ref=None,
+        reasoning_mode=None,
+        reasoning_effort=None,
+        conversation_mode=None,
+        pending_plan_path=None,
+        hitl_policy=None,
+    )
+    monkeypatch.setattr(history_mod, "_require_thread", lambda *_a, **_k: row)
+    monkeypatch.setattr(history_mod, "_managed_yolo_default", lambda *_a, **_k: False)
+    monkeypatch.setattr(history_mod, "_sync_managed_title", AsyncMock())
+    server = MagicMock()
+
+    await history_mod.patch_thread(
+        "agt_1",
+        "thr_1",
+        RenameThreadBody(title="new"),
+        user=MagicMock(id=1),
+        server=server,
+    )
+
+    server.app_runtime.gateway.thread_registry.update_title.assert_called_once_with("thr_1", "new")
+    history_mod._sync_managed_title.assert_awaited_once_with(server, "agt_1", "thr_1")

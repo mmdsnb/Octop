@@ -224,15 +224,6 @@ def _team_workspace_note(
     )
 
 
-def _send_file_note(locale: str) -> str:
-    if locale.lower().startswith("zh"):
-        return "要把文件发给用户时，调用 send_file_to_user，传入工作区里已有的文件路径。"
-    return (
-        "To deliver a file to the user, call send_file_to_user "
-        "with an existing path in the workspace."
-    )
-
-
 def _server_timezone(manager: Any) -> str:
     config = getattr(manager, "_config", None)
     raw = getattr(config, "default_timezone", None)
@@ -240,52 +231,20 @@ def _server_timezone(manager: Any) -> str:
     return text or "Asia/Shanghai"
 
 
-def _cron_note(locale: str, timezone_name: str) -> str:
-    """Point a managed runner at Octop's cron tools, not its own session scheduler."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    try:
-        now = datetime.now(ZoneInfo(timezone_name)).strftime("%Y-%m-%d %H:%M")
-    except ZoneInfoNotFoundError:
-        now = ""
+def _cron_rules(locale: str, timezone_name: str) -> str:
+    """Static scheduling rules for the ACP system prompt; the clock is ``cronjob_now``."""
     if locale.lower().startswith("zh"):
-        clock = f"当前时间是 {now}（{timezone_name}）。" if now else ""
         return (
-            f"{clock}"
-            "定时提醒和周期任务只用 octop-cron 的 cronjob_create、cronjob_list、"
-            "cronjob_update、cronjob_delete。"
-            "不要调用 CronCreate、CronDelete、CronList：那些只存在于当前会话，不会出现在任务列表里。"
-            f"日程按 {timezone_name} 解释。"
-            "固定提醒用 task_type=text；要跑代码用 task_type=script。"
-            "script_lang 必须是 python、bash 或 powershell 这三个字符串之一，不要传 null；不传则是 python。"
-            "内联脚本用 script_source=inline，把源码放进 prompt。"
-            "工作区文件用 script_source=file，script_path 写相对路径（不能是绝对路径，也不能含 ..），prompt 填同一路径。"
-            "例如每 10 分钟打印：task_type=script，script_lang=python，script_source=inline，"
-            "prompt 为 print('helloworld')，trigger=interval:600。"
-            "智能体任务要跳过本次审批时 allow_all=true，不会改对话里已保存的放通。"
-            "重复用 trigger=cron:五段表达式或 interval:秒数；"
-            "一次性用 trigger=date:带时区的 ISO 时间。"
+            "提醒和周期任务只用 octop-cron 的 cronjob_* 工具（参数见工具说明），"
+            "不要用会话内置的 CronCreate/CronDelete/CronList；"
+            f"日程按 {timezone_name} 解释，"
+            "需要当前时间时先调用 cronjob_now。"
         )
-    clock = f"The current time is {now} ({timezone_name}). " if now else ""
     return (
-        f"{clock}"
-        "For reminders and recurring jobs, call only the octop-cron tools "
-        "cronjob_create, cronjob_list, cronjob_update, and cronjob_delete. "
-        "Do not call CronCreate, CronDelete, or CronList: those live only in this session "
-        "and never appear in the task list. "
-        f"Interpret schedules in {timezone_name}. "
-        "Use task_type=text for a fixed reminder. "
-        "Use task_type=script to run code. "
-        "script_lang must be the string python, bash, or powershell, never null; "
-        "omit it for python. "
-        "Inline: script_source=inline and the source in prompt. "
-        "Workspace file: script_source=file, a relative script_path with no '..', "
-        "and the same path in prompt. "
-        "Set allow_all=true on an agent job to skip approval for that run only; "
-        "it does not change the conversation's saved approval setting. "
-        "trigger=cron:<5 fields> or interval:<seconds> to repeat; "
-        "trigger=date:<ISO with offset> to run once."
+        "For reminders and recurring jobs use only the octop-cron cronjob_* tools "
+        "(parameters are in their descriptions); never use a session-local "
+        "CronCreate/CronDelete/CronList. "
+        f"Interpret schedules in {timezone_name}; call cronjob_now when you need the current time."
     )
 
 
@@ -412,7 +371,7 @@ def acp_permission_mode(manager: Any, request: dict[str, Any], agent_id: str = "
 async def managed_mcp_specs(
     manager: Any, agent_id: str, request: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None] | None:
-    """Specs and @ note for a managed turn. ``None`` when the agent is native."""
+    """Specs and ACP system-prompt text for a managed turn. ``None`` when native."""
     from octop.infra.agents.acp.cron_mcp import CronScope, retain_cron_scope
     from octop.infra.agents.acp.delegation import prepare_managed_delegation
     from octop.infra.agents.acp.files_mcp import retain_file_scope
@@ -478,7 +437,7 @@ async def managed_mcp_specs(
         )
     agent_tools = _enabled(disabled, MANAGED_AGENT_TOOLS)
     try:
-        note, agents = await prepare_managed_delegation(
+        agents = await prepare_managed_delegation(
             manager,
             agent_id,
             request,
@@ -487,7 +446,7 @@ async def managed_mcp_specs(
         )
     except Exception:
         logger.warning("managed ACP expert delegation failed for %s", agent_id, exc_info=True)
-        note, agents = None, None
+        agents = None
     if agents is not None:
         specs[_AGENTS_NAME] = agents
     send_enabled = bool(_enabled(disabled, MANAGED_FILE_TOOLS))
@@ -539,25 +498,22 @@ async def managed_mcp_specs(
                 token=retain_plugin_scope(agent_id, plugin_tool_names),
             ),
         )
-    if send_enabled and workspace_note is None:
-        file_note = _send_file_note(locale)
-        note = f"{note}\n{file_note}" if note else file_note
+    sections: list[str] = []
     if workspace_note is not None:
         _attach(specs, _TEAM_WORKSPACE_NAME, workspace_note[0])
-        note = f"{note}\n{workspace_note[1]}" if note else workspace_note[1]
+        sections.append(workspace_note[1])
     if _CRON_NAME in specs:
-        cron_note = _cron_note(locale, _server_timezone(manager))
-        note = f"{note}\n{cron_note}" if note else cron_note
+        sections.append(_cron_rules(locale, _server_timezone(manager)))
     limit = _tool_limit_note(specs, locale)
     if limit:
-        note = f"{note}\n{limit}" if note else limit
+        sections.append(limit)
     if specs:
         logger.info("managed ACP MCP agent=%s servers=%s", agent_id, sorted(specs))
-    return specs, note
+    return specs, "\n".join(sections) or None
 
 
 async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
-    """Put this turn's MCP specs and @ note on ``request`` for the harness."""
+    """Put this turn's MCP specs and session system prompt on ``request``."""
     from octop.infra.agents.teams.file_target_guard import install_file_target_guards
 
     install_file_target_guards()
@@ -589,4 +545,4 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         runner=runner if isinstance(runner, str) else "",
     )
     if note:
-        configurable["acp_prompt_note"] = note
+        configurable["acp_system_prompt"] = note

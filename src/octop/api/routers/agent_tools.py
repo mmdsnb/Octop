@@ -17,6 +17,7 @@ from octop.infra.agents.settings.tool_catalog import (
     BUILTIN_TOOL_CATALOG,
     CRITICAL_TOOLS,
     MANAGED_BUILTIN_TOOLS,
+    MANAGED_ONLY_TOOLS,
     agent_plugin_enabled,
     builtin_tool_available,
     managed_builtin_available,
@@ -212,7 +213,9 @@ async def get_tool_settings(
     elif team_host:
         catalog = tuple(entry for entry in BUILTIN_TOOL_CATALOG if entry.name in HOST_TOOLS_ALLOWED)
     else:
-        catalog = BUILTIN_TOOL_CATALOG
+        catalog = tuple(
+            entry for entry in BUILTIN_TOOL_CATALOG if entry.name not in MANAGED_ONLY_TOOLS
+        )
     knowledge_ids = parse_id_list_json(getattr(row, "knowledge_base_ids", None)) or []
     has_peers = _managed_has_peers(server, user, agent_id) if managed else False
     for entry in catalog:

@@ -711,7 +711,5 @@ async def test_patch_thread_pushes_the_rename_to_the_runner(
         server=server,
     )
 
-    server.app_runtime.gateway.thread_registry.update_title.assert_called_once_with(
-        "thr_1", "new"
-    )
+    server.app_runtime.gateway.thread_registry.update_title.assert_called_once_with("thr_1", "new")
     history_mod._sync_managed_title.assert_awaited_once_with(server, "agt_1", "thr_1")

@@ -19,7 +19,6 @@ if not hasattr(managed, "_user_prompt_blocks"):
 
 from acp.schema import ImageContentBlock  # noqa: E402
 from langchain_core.messages import HumanMessage  # noqa: E402
-
 from octop_harness.acp.service import ACPService  # noqa: E402
 
 PNG_BYTES = base64.b64decode(
@@ -86,8 +85,7 @@ def test_data_uri_image_is_decoded(tmp_path) -> None:
             "type": "image_url",
             "mime_type": "image/svg+xml",
             "image_url": {
-                "url": "data:image/svg+xml;base64,"
-                + base64.b64encode(b"<svg/>").decode()
+                "url": "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode()
             },
         },
         _workspace_image_block("../../etc/passwd"),

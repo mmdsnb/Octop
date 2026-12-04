@@ -118,9 +118,7 @@ async def test_ask_mode_does_not_attach_connectors() -> None:
     specs = configurable["acp_mcp_servers"]
     assert isinstance(specs, dict)
     assert set(specs) == {"octop-files"}
-    note = configurable["acp_prompt_note"]
-    assert isinstance(note, str)
-    assert "send_file_to_user" in note
+    assert "acp_prompt_note" not in configurable
 
     request["conversation_mode"] = "craft"
     await attach_managed_turn(Manager(), "GWN", request)
@@ -129,6 +127,6 @@ async def test_ask_mode_does_not_attach_connectors() -> None:
     specs = configurable["acp_mcp_servers"]
     assert isinstance(specs, dict)
     assert "notes" in specs
-    note = configurable["acp_prompt_note"]
+    note = configurable["acp_system_prompt"]
     assert isinstance(note, str)
     assert "search" in note

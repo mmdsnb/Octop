@@ -198,10 +198,34 @@ octop_prepare_arm_runtime() {
     rm -f "$log"
 }
 
+# 启动引导钩子：每次容器启动都会执行数据卷里的 bootstrap 脚本，用于重装镜像后
+# 恢复环境变量、系统包、工具等不便持久化的内容。/data 被持久化，脚本放这里即可
+# 跨重建保留。脚本非零退出只告警，不阻止 Octop 启动。
+#   /data/bootstrap.d/*.sh    按文件名顺序逐个 source（可用来看起来是普通 shell 片段）
+#   /data/bootstrap.sh        在所有 bootstrap.d 片段之后 source
+octop_run_bootstrap() {
+    local dir="${HOME}/bootstrap.d" file
+    if [ -d "$dir" ]; then
+        for file in "$dir"/*.sh; do
+            [ -f "$file" ] || continue
+            echo "[entrypoint] bootstrap: source $file"
+            # shellcheck disable=SC1090
+            ( source "$file" ) || echo "[entrypoint] bootstrap 脚本失败（继续启动）: $file" >&2
+        done
+    fi
+    file="${HOME}/bootstrap.sh"
+    if [ -f "$file" ]; then
+        echo "[entrypoint] bootstrap: source $file"
+        # shellcheck disable=SC1090
+        ( source "$file" ) || echo "[entrypoint] bootstrap 脚本失败（继续启动）: $file" >&2
+    fi
+}
+
 octop_entrypoint_main() {
     local default_password="${OCTOP_DEFAULT_PASSWORD:-}"
     local init_log reason
 
+    octop_run_bootstrap
     octop_prepare_arm_runtime
     octop_warn_small_shm
 

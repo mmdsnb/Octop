@@ -424,6 +424,40 @@ def test_entrypoint_init_failure_leaves_no_marker_and_retries_next_boot(tmp_path
 
 
 @bash_only
+def test_entrypoint_runs_bootstrap_scripts_in_order(tmp_path: Path) -> None:
+    home = tmp_path / "data"
+    snippets = home / "bootstrap.d"
+    snippets.mkdir(parents=True)
+    (snippets / "10-first.sh").write_text('echo first >> "$HOME/order.txt"\n', encoding="utf-8")
+    (snippets / "20-second.sh").write_text('echo second >> "$HOME/order.txt"\n', encoding="utf-8")
+    (home / "bootstrap.sh").write_text(
+        'echo "main:$BOOTSTRAP_VAR" >> "$HOME/order.txt"\n', encoding="utf-8"
+    )
+
+    script = _source_helpers() + "\noctop_run_bootstrap\n"
+    result = _bash(script, env={"HOME": str(home), "BOOTSTRAP_VAR": "custom"})
+    assert result.returncode == 0, result.stderr
+    lines = (home / "order.txt").read_text(encoding="utf-8").splitlines()
+    assert lines == ["first", "second", "main:custom"]
+
+
+@bash_only
+def test_entrypoint_bootstrap_failure_does_not_block_restart(tmp_path: Path) -> None:
+    home = tmp_path / "data"
+    (home).mkdir()
+    (home / "bootstrap.sh").write_text("exit 1\n", encoding="utf-8")
+    octop_home = home / ".octop"
+    (octop_home).mkdir()
+    (octop_home / "octop.db").write_text("", encoding="utf-8")
+
+    script = _source_helpers() + "\noctop_run_bootstrap\necho reached\n"
+    result = _bash(script, env={"HOME": str(home)})
+    assert result.returncode == 0, result.stderr
+    assert "reached" in result.stdout
+    assert "bootstrap 脚本失败" in result.stderr
+
+
+@bash_only
 def test_entrypoint_warns_when_desktop_shm_is_default(tmp_path: Path) -> None:
     conf = tmp_path / "octop-desktop"
     conf.mkdir()

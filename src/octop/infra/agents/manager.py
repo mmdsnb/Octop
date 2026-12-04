@@ -5159,7 +5159,13 @@ class AgentManager:
             plugin_tools,
             reserved={
                 str(getattr(t, "name", ""))
-                for t in [*(cron_tools or []), *knowledge_tools, *api_tools, *mobile_tools, *image_tools]
+                for t in [
+                    *(cron_tools or []),
+                    *knowledge_tools,
+                    *api_tools,
+                    *mobile_tools,
+                    *image_tools,
+                ]
             },
         )
         self._plugin_tool_labels[row.agent_id] = {

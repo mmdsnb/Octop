@@ -198,27 +198,85 @@ octop_prepare_arm_runtime() {
     rm -f "$log"
 }
 
+# 将子 shell 退出前采集到的环境变量变更（新增/修改/unset）同步回主 shell。
+_octop_apply_env_diff() {
+    local before_file="$1" after_file="$2"
+    local entry key val
+    local -A before=() after=()
+
+    while IFS= read -r -d '' entry; do
+        key="${entry%%=*}"
+        val="${entry#*=}"
+        [[ "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || continue
+        before["$key"]="$val"
+    done < "$before_file"
+
+    while IFS= read -r -d '' entry; do
+        key="${entry%%=*}"
+        val="${entry#*=}"
+        [[ "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || continue
+        after["$key"]="$val"
+        case "$key" in
+            PWD|OLDPWD|SHLVL|_|UID|EUID|PPID|BASHPID|BASHOPTS|SHELLOPTS) continue ;;
+        esac
+        if [ -z "${before[$key]+x}" ] || [ "${before[$key]}" != "$val" ]; then
+            export "${key}=${val}" 2>/dev/null || true
+        fi
+    done < "$after_file"
+
+    for key in "${!before[@]}"; do
+        case "$key" in
+            PWD|OLDPWD|SHLVL|_|UID|EUID|PPID|BASHPID|BASHOPTS|SHELLOPTS) continue ;;
+        esac
+        if [ -z "${after[$key]+x}" ]; then
+            unset "$key" 2>/dev/null || true
+        fi
+    done
+}
+
+_octop_run_bootstrap_file() {
+    local file="$1"
+    local before_file after_file rc
+    [ -f "$file" ] || return 0
+    echo "[entrypoint] bootstrap: source $file"
+    before_file="$(mktemp)"
+    after_file="$(mktemp)"
+    env -0 > "$before_file"
+    set +e
+    (
+        set +euo pipefail
+        trap 'rc=$?; [ "$rc" -eq 0 ] && env -0 > "$after_file"; exit "$rc"' EXIT
+        # shellcheck disable=SC1090
+        source "$file"
+        rc=$?
+        [ "$rc" -eq 0 ] && env -0 > "$after_file"
+        exit "$rc"
+    )
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ] && [ -s "$after_file" ]; then
+        _octop_apply_env_diff "$before_file" "$after_file"
+    elif [ "$rc" -ne 0 ]; then
+        echo "[entrypoint] bootstrap 脚本失败（exit=${rc}，未应用该脚本环境变量，继续启动）: $file" >&2
+    fi
+    rm -f "$before_file" "$after_file"
+}
+
 # 启动引导钩子：每次容器启动都会执行数据卷里的 bootstrap 脚本，用于重装镜像后
 # 恢复环境变量、系统包、工具等不便持久化的内容。/data 被持久化，脚本放这里即可
-# 跨重建保留。脚本非零退出只告警，不阻止 Octop 启动。
-#   /data/bootstrap.d/*.sh    按文件名顺序逐个 source（可用来看起来是普通 shell 片段）
-#   /data/bootstrap.sh        在所有 bootstrap.d 片段之后 source
+# 跨重建保留。脚本在独立子 shell 中执行（隔离 exit / cd / set -e），退出码为 0
+# 时把 export / unset 的环境变量变更回写到 entrypoint 主进程，非零退出只告警
+# 并跳过该脚本的环境变量回写，不阻止 Octop 启动。
+#   /data/bootstrap.d/*.sh    按文件名顺序依次执行
+#   /data/bootstrap.sh        在所有 bootstrap.d 片段之后执行
 octop_run_bootstrap() {
     local dir="${HOME}/bootstrap.d" file
     if [ -d "$dir" ]; then
         for file in "$dir"/*.sh; do
-            [ -f "$file" ] || continue
-            echo "[entrypoint] bootstrap: source $file"
-            # shellcheck disable=SC1090
-            ( source "$file" ) || echo "[entrypoint] bootstrap 脚本失败（继续启动）: $file" >&2
+            _octop_run_bootstrap_file "$file"
         done
     fi
-    file="${HOME}/bootstrap.sh"
-    if [ -f "$file" ]; then
-        echo "[entrypoint] bootstrap: source $file"
-        # shellcheck disable=SC1090
-        ( source "$file" ) || echo "[entrypoint] bootstrap 脚本失败（继续启动）: $file" >&2
-    fi
+    _octop_run_bootstrap_file "${HOME}/bootstrap.sh"
 }
 
 octop_entrypoint_main() {

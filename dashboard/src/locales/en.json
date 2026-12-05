@@ -2204,6 +2204,7 @@
     "browser_use": "Use browser",
     "browser_control": "Browser control",
     "send_file_to_user": "Send file",
+    "mobile_use": "Use phone",
     "mobile_screenshot": "Mobile screenshot",
     "mobile_tap": "Mobile tap",
     "mobile_swipe": "Mobile swipe",

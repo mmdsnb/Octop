@@ -28,6 +28,7 @@ ARTIFACT_TOOL_BASES = frozenset(
         "send_file_to_user",
         "desktop_screenshot",
         "mobile_screenshot",
+        "mobile_use",
     }
 )
 

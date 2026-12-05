@@ -120,6 +120,27 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && node --version && npm --version && npx --version
 
+# 内置 agent-browser 与 mobilecli 原生单文件二进制（amd64/arm64，无需依赖 Node 版本）。
+ARG TARGETARCH
+ARG NPM_REGISTRY=
+ARG AGENT_BROWSER_VERSION=0.45.0
+ARG MOBILECLI_VERSION=1.0.25
+RUN set -eux; \
+    REG="${NPM_REGISTRY:-https://registry.npmjs.org}"; \
+    REG="${REG%/}"; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) AB_PKG="cli-linux-x64-gnu"; MC_PKG="mobilecli-linux-amd64" ;; \
+      arm64) AB_PKG="cli-linux-arm64-gnu"; MC_PKG="mobilecli-linux-arm64" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "${REG}/@agent-browser/${AB_PKG}/-/${AB_PKG}-${AGENT_BROWSER_VERSION}.tgz" \
+      | tar -xzO package/bin/agent-browser > /usr/local/bin/agent-browser; \
+    chmod 0755 /usr/local/bin/agent-browser; \
+    curl -fsSL "${REG}/@mobilenext/${MC_PKG}/-/${MC_PKG}-${MOBILECLI_VERSION}.tgz" \
+      | tar -xzO "package/${MC_PKG}" > /usr/local/bin/mobilecli; \
+    chmod 0755 /usr/local/bin/mobilecli; \
+    agent-browser --version && mobilecli --version
+
 COPY --from=ghcr.io/astral-sh/uv:0.7 /uv /uvx /bin/
 
 WORKDIR /app
@@ -188,7 +209,8 @@ RUN .venv/bin/python -c "from octop_browser.tool_interface import _KNOWN_ACTIONS
     && .venv/bin/python -c "from octop_harness.acp.service import ACPService, set_thread_title; assert hasattr(ACPService, '_apply_model_option') and hasattr(ACPService, '_apply_title')" \
     && .venv/bin/python -c "from acp.schema import ImageContentBlock; from octop_harness.acp.managed import _user_prompt_blocks; from octop_harness.acp.service import ACPService; out = ACPService._prompt_blocks_to_models([{'type': 'image', 'data': 'AA==', 'mime_type': 'image/png'}]); assert isinstance(out[0], ImageContentBlock) and callable(_user_prompt_blocks)" \
     && .venv/bin/python -c "import inspect; from octop_harness.acp.managed import managed_system_prompt; from octop_harness.acp.session_index import resume_or_create_session; assert 'system_prompt' in inspect.signature(resume_or_create_session).parameters and callable(managed_system_prompt)" \
-    && .venv/bin/python -c "from octop_harness.backends.bwrap_shell import _ETC_TRY; assert '/etc/ssl' in _ETC_TRY"
+    && .venv/bin/python -c "from octop_harness.backends.bwrap_shell import _ETC_TRY; assert '/etc/ssl' in _ETC_TRY" \
+    && .venv/bin/python -c "import sys, octop_harness.builtin.tools.browser_use; mod = sys.modules['octop_harness.builtin.tools.browser_use']; assert hasattr(mod, '_find_agent_browser') and hasattr(mod, '_ensure_cdp_port')"
 
 # full 只装桌面包，不启动 Xvnc。lite 写明未捆绑桌面和浏览器。
 ARG OCTOP_IMAGE_VARIANT=full

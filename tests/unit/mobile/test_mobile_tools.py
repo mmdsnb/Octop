@@ -1,9 +1,10 @@
-"""Unit tests for built-in mobile LangChain tools."""
+"""Unit tests for the unified built-in ``mobile_use`` LangChain tool."""
 
 from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -37,11 +38,12 @@ def _enabled_config() -> OctopConfig:
     )
 
 
-def _tool_by_name(tools: list, name: str):
-    for tool in tools:
-        if tool.name == name:
-            return tool
-    raise KeyError(name)
+def _single_mobile_tool(workspace_for=None, user_repo=None):
+    repo = user_repo or MagicMock()
+    with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
+        tools = build_mobile_tools(_enabled_config(), user_repo=repo, workspace_for=workspace_for)
+    assert [t.name for t in tools] == ["mobile_use"]
+    return tools[0]
 
 
 def test_build_mobile_tools_empty_when_disabled() -> None:
@@ -50,68 +52,105 @@ def test_build_mobile_tools_empty_when_disabled() -> None:
     assert tools == []
 
 
-def test_build_mobile_tools_registers_when_adb_present() -> None:
+def test_build_mobile_tools_registers_single_unique_tool() -> None:
     user_repo = MagicMock()
     with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
         tools = build_mobile_tools(_enabled_config(), user_repo=user_repo)
-    names = {t.name for t in tools}
-    assert "mobile_screenshot" in names
-    assert "mobile_tap" in names
-    assert "mobile_handoff_to_user" in names
+    assert [t.name for t in tools] == ["mobile_use"]
 
 
 @pytest.mark.asyncio
-async def test_mobile_tap_requires_permission() -> None:
+async def test_mobile_use_requires_permission() -> None:
     user_repo = MagicMock()
     user_repo.get.return_value = SimpleNamespace(is_admin=False, permissions=["browser"])
-    with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
-        tools = build_mobile_tools(_enabled_config(), user_repo=user_repo)
-    tap_tool = _tool_by_name(tools, "mobile_tap")
+    tool = _single_mobile_tool(user_repo=user_repo)
     with (
         _configurable(user="1", user_is_admin=False, locale="en"),
         patch("octop.infra.control.mobile.tools.mobile_status") as status,
     ):
         status.return_value = MagicMock(setup_state="ready", ok=True)
-        out = await tap_tool.ainvoke({"x": 10, "y": 20})
+        out = await tool.ainvoke({"command": "snapshot"})
     data = json.loads(out)
-    assert "error" in data
+    assert data["ok"] is False
     assert "permission" in data["error"]
 
 
 @pytest.mark.asyncio
-async def test_mobile_tap_success() -> None:
+async def test_mobile_use_auto_selects_single_device_without_web_session() -> None:
+    user_repo = MagicMock()
+    user_repo.get.return_value = SimpleNamespace(is_admin=False, permissions=["mobile"])
+    tool = _single_mobile_tool(user_repo=user_repo)
+    captured: list[list[str]] = []
+
+    async def fake_exec(binary: str, args: list[str], *, timeout: float) -> tuple[int, str, str]:
+        captured.append([binary, *args])
+        return 0, '@e1 Button "Publish"', ""
+
+    with (
+        _configurable(user="1", user_is_admin=False, locale="en", agent_id="agent1"),
+        patch("octop.infra.control.mobile.tools.mobile_status") as status,
+        patch("octop.infra.control.mobile.tools.list_devices", return_value=["28d25c5"]),
+        patch(
+            "octop.infra.control.mobile.tools._find_mobilecli",
+            return_value="/usr/local/bin/mobilecli",
+        ),
+        patch("octop.infra.control.mobile.tools._exec_mobilecli", side_effect=fake_exec),
+    ):
+        status.return_value = MagicMock(setup_state="ready", ok=True)
+        out = await tool.ainvoke({"command": "mobilecli io tap @e1"})
+    data = json.loads(out)
+    assert data["ok"] is True
+    assert data["device"] == "28d25c5"
+    assert "Publish" in data["output"]
+    assert captured == [["/usr/local/bin/mobilecli", "io", "tap", "@e1", "--device", "28d25c5"]]
+
+
+@pytest.mark.asyncio
+async def test_mobile_use_honors_bound_device_and_surfaces_stderr() -> None:
     from octop.infra.control.mobile.agent_control import set_mobile_agent_control
 
     set_mobile_agent_control(enabled=True, device="emulator-5554")
-    user_repo = MagicMock()
-    user_repo.get.return_value = SimpleNamespace(is_admin=False, permissions=["mobile"])
-    with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
-        tools = build_mobile_tools(_enabled_config(), user_repo=user_repo)
-    tap_tool = _tool_by_name(tools, "mobile_tap")
+    tool = _single_mobile_tool()
+
+    async def fake_exec(_binary: str, _args: list[str], *, timeout: float) -> tuple[int, str, str]:
+        return 1, "", "SecurityException: INJECT_EVENTS denied"
+
     try:
         with (
-            _configurable(user="1", user_is_admin=False, locale="en", agent_id="agent1"),
+            _configurable(user="1", user_is_admin=True, locale="en", agent_id="agent1"),
             patch("octop.infra.control.mobile.tools.mobile_status") as status,
             patch("octop.infra.control.mobile.tools.list_devices", return_value=["emulator-5554"]),
-            patch("octop.infra.control.mobile.tools.tap", return_value=True) as tap_fn,
+            patch(
+                "octop.infra.control.mobile.tools._find_mobilecli",
+                return_value="/usr/local/bin/mobilecli",
+            ),
+            patch("octop.infra.control.mobile.tools._exec_mobilecli", side_effect=fake_exec),
         ):
             status.return_value = MagicMock(setup_state="ready", ok=True)
-            out = await tap_tool.ainvoke({"x": 100, "y": 200})
+            out = await tool.ainvoke({"command": "io tap 100,200"})
         data = json.loads(out)
-        assert data["ok"] is True
-        tap_fn.assert_called_once()
+        assert data["ok"] is False
+        assert data["returncode"] == 1
+        assert "INJECT_EVENTS" in data["error"]
     finally:
         set_mobile_agent_control(enabled=False, device=None)
 
 
 @pytest.mark.asyncio
-async def test_mobile_handoff_admin_bypass() -> None:
-    user_repo = MagicMock()
-    with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
-        tools = build_mobile_tools(_enabled_config(), user_repo=user_repo)
-    handoff = _tool_by_name(tools, "mobile_handoff_to_user")
+async def test_mobile_use_blocks_disallowed_subcommands() -> None:
+    tool = _single_mobile_tool()
     with _configurable(user="1", user_is_admin=True, locale="en"):
-        out = await handoff.ainvoke({"reason": "login captcha"})
+        out = await tool.ainvoke({"command": "server start"})
+    data = json.loads(out)
+    assert data["ok"] is False
+    assert "not allowed" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_mobile_use_handoff_admin_bypass() -> None:
+    tool = _single_mobile_tool()
+    with _configurable(user="1", user_is_admin=True, locale="en"):
+        out = await tool.ainvoke({"command": "handoff login captcha"})
     data = json.loads(out)
     assert data["handoff"] is True
     assert "login captcha" in data["message"]
@@ -131,30 +170,24 @@ def _local_workspace(tmp_path):
     )
 
 
-async def _screenshot_tool(workspace_for):
-    user_repo = MagicMock()
-    with patch("octop.infra.control.mobile.tools.find_adb", return_value="/adb"):
-        tools = build_mobile_tools(
-            _enabled_config(), user_repo=user_repo, workspace_for=workspace_for
-        )
-    return _tool_by_name(tools, "mobile_screenshot")
-
-
 async def _invoke_screenshot(tool: object) -> dict:
-    from octop.infra.control.mobile.agent_control import set_mobile_agent_control
+    async def fake_exec(_binary: str, args: list[str], *, timeout: float) -> tuple[int, str, str]:
+        out_idx = args.index("-o") + 1
+        Path(args[out_idx]).write_bytes(_PNG_BYTES)
+        return 0, "", ""
 
-    set_mobile_agent_control(enabled=True, device="emulator-5554")
-    try:
-        with (
-            _configurable(user="1", user_is_admin=True, locale="en", agent_id="agent1"),
-            patch("octop.infra.control.mobile.tools.mobile_status") as status,
-            patch("octop.infra.control.mobile.tools.list_devices", return_value=["emulator-5554"]),
-            patch("octop.infra.control.mobile.tools.screencap_png", return_value=_PNG_BYTES),
-        ):
-            status.return_value = MagicMock(setup_state="ready", ok=True)
-            return json.loads(await tool.ainvoke({}))
-    finally:
-        set_mobile_agent_control(enabled=False, device=None)
+    with (
+        _configurable(user="1", user_is_admin=True, locale="en", agent_id="agent1"),
+        patch("octop.infra.control.mobile.tools.mobile_status") as status,
+        patch("octop.infra.control.mobile.tools.list_devices", return_value=["emulator-5554"]),
+        patch(
+            "octop.infra.control.mobile.tools._find_mobilecli",
+            return_value="/usr/local/bin/mobilecli",
+        ),
+        patch("octop.infra.control.mobile.tools._exec_mobilecli", side_effect=fake_exec),
+    ):
+        status.return_value = MagicMock(setup_state="ready", ok=True)
+        return json.loads(await tool.ainvoke({"command": "screenshot"}))
 
 
 @pytest.mark.asyncio
@@ -165,10 +198,11 @@ async def test_mobile_screenshot_lands_in_agent_workspace(tmp_path, monkeypatch)
 
     monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "home"))
     workspace = _local_workspace(tmp_path)
-    tool = await _screenshot_tool(lambda agent_id: workspace if agent_id == "agent1" else None)
+    tool = _single_mobile_tool(lambda agent_id: workspace if agent_id == "agent1" else None)
 
     data = await _invoke_screenshot(tool)
 
+    assert data["ok"] is True
     assert data["path"].startswith("mobile-screenshots/mobile_") and data["path"].endswith(".png")
     saved = workspace.workspace_dir / data["path"]
     assert saved.read_bytes() == _PNG_BYTES
@@ -179,7 +213,7 @@ async def test_mobile_screenshot_lands_in_agent_workspace(tmp_path, monkeypatch)
 @pytest.mark.asyncio
 async def test_mobile_screenshot_unique_names_same_second(tmp_path) -> None:
     workspace = _local_workspace(tmp_path)
-    tool = await _screenshot_tool(lambda agent_id: workspace)
+    tool = _single_mobile_tool(lambda agent_id: workspace)
 
     first = await _invoke_screenshot(tool)
     second = await _invoke_screenshot(tool)
@@ -191,9 +225,10 @@ async def test_mobile_screenshot_unique_names_same_second(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_mobile_screenshot_base64_without_workspace() -> None:
-    tool = await _screenshot_tool(None)
+    tool = _single_mobile_tool(None)
 
     data = await _invoke_screenshot(tool)
 
+    assert data["ok"] is True
     assert "image_base64" in data
     assert "path" not in data

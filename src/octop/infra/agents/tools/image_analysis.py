@@ -410,7 +410,7 @@ def build_image_analysis_tools(services: ImageAnalysisServices) -> list[Structur
             description=(
                 "Read an image or screenshot and return a detailed textual analysis. "
                 "Use this whenever you need to know what an image contains: browser_use / "
-                "mobile_screenshot / desktop_screenshot captures, charts, receipts, photos, "
+                "mobile_use / desktop_screenshot captures, charts, receipts, photos, "
                 "scanned pages. "
                 "This is the ONLY way to see image pixels: read_file rejects image files and "
                 "image blocks in tool results are dropped by the model protocol. "

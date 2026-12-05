@@ -2204,6 +2204,7 @@
     "browser_use": "使用浏览器",
     "browser_control": "浏览器控制",
     "send_file_to_user": "发送文件",
+    "mobile_use": "使用手机",
     "mobile_screenshot": "手机截图",
     "mobile_tap": "手机点击",
     "mobile_swipe": "手机滑动",

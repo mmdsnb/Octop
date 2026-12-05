@@ -2828,7 +2828,7 @@ wheels = [
 [[package]]
 name = "octop-harness"
 version = "1.0.14"
-source = { git = "https://github.com/mmdsnb/octop-harness.git?branch=main#6cdf86620df06d66a70efb7ed0fcf5bd454d1912" }
+source = { git = "https://github.com/mmdsnb/octop-harness.git?branch=main#decffedc16bb402815b67dee61e0e1a366e3107d" }
 dependencies = [
     { name = "deepagents" },
     { name = "httpx" },

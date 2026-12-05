@@ -32,16 +32,7 @@ _WEB_SEARCH_TOOLS: frozenset[str] = frozenset(
 )
 _MEDIA_TOOLS: frozenset[str] = frozenset({"generate_image", "generate_video", "generate_3d"})
 _MEMORY_TOOLS: frozenset[str] = frozenset({"memory_search", "memory_get", "memory_save"})
-_MOBILE_TOOLS: frozenset[str] = frozenset(
-    {
-        "mobile_screenshot",
-        "mobile_tap",
-        "mobile_swipe",
-        "mobile_launch_app",
-        "mobile_ui_dump",
-        "mobile_handoff_to_user",
-    }
-)
+_MOBILE_TOOLS: frozenset[str] = frozenset({"mobile_use"})
 
 
 @dataclass(frozen=True)
@@ -122,12 +113,7 @@ BUILTIN_TOOL_CATALOG: tuple[BuiltinToolEntry, ...] = (
     BuiltinToolEntry("cronjob_run_now", "cron"),
     BuiltinToolEntry("search_knowledge", "knowledge"),
     BuiltinToolEntry("octop_api", "misc"),
-    BuiltinToolEntry("mobile_screenshot", "mobile"),
-    BuiltinToolEntry("mobile_tap", "mobile"),
-    BuiltinToolEntry("mobile_swipe", "mobile"),
-    BuiltinToolEntry("mobile_launch_app", "mobile"),
-    BuiltinToolEntry("mobile_ui_dump", "mobile"),
-    BuiltinToolEntry("mobile_handoff_to_user", "mobile"),
+    BuiltinToolEntry("mobile_use", "mobile"),
     BuiltinToolEntry("agent_list", "teams"),
     BuiltinToolEntry("ask_agent", "teams"),
 )

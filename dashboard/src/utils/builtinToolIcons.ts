@@ -77,6 +77,7 @@ export const BUILTIN_TOOL_ICONS: Record<string, LucideIcon> = {
   cronjob_delete: Trash2,
   cronjob_run_now: Play,
   search_knowledge: Library,
+  mobile_use: Smartphone,
   mobile_screenshot: Smartphone,
   mobile_tap: MousePointerClick,
   mobile_swipe: Move,

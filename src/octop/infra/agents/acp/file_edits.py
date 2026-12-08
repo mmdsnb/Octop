@@ -181,6 +181,7 @@ def install_acp_file_edits() -> None:
     )
 
     original_event = ACPHostedClient._tool_event_from_state
+    original_tool_chunks = managed._tool_chunks
     original_collect = _collect_managed_chunk
     original_history = _managed_history_messages
 
@@ -197,6 +198,7 @@ def install_acp_file_edits() -> None:
         payload: dict[str, Any],
         opened: dict[str, int],
         tool_index: int,
+        seen_args: dict[str, str] | None = None,
     ) -> tuple[list[Any], int]:
         call_id = str(payload.get("call_id") or "")
         chunks: list[Any] = []
@@ -204,6 +206,11 @@ def install_acp_file_edits() -> None:
         _merge(pending, payload.get("files"))
         finished = _tool_finished(payload)
         ready = _ready(pending, finished=finished)
+
+        if not pending.by_path and not pending.primary_emitted:
+            if finished:
+                _PENDING.pop(call_id, None)
+            return original_tool_chunks(payload, opened, tool_index, seen_args)
 
         if not ready and call_id not in opened:
             opened[call_id] = tool_index
@@ -280,6 +287,12 @@ def install_acp_file_edits() -> None:
             if name in _NATIVE_FILE_TOOLS:
                 record["name"] = name
             if isinstance(args, str) and args.strip():
+                try:
+                    if isinstance(json.loads(args), dict):
+                        record["args_json"] = args
+                        continue
+                except ValueError:
+                    pass
                 record["args_json"] = str(record.get("args_json") or "") + args
 
     def history(

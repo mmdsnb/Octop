@@ -226,3 +226,55 @@ def test_history_keeps_the_edit_arguments() -> None:
     assert call["args"]["file_path"] == "a.py"
     assert call["args"]["old_string"] == "a\n"
     assert call["args"]["new_string"] == "b\n"
+
+
+def test_non_file_tool_keeps_raw_input_with_file_edits_installed() -> None:
+    _install()
+    from octop_harness.acp.managed import (
+        _collect_managed_chunk,
+        _managed_history_messages,
+        _tool_chunks,
+    )
+
+    opened: dict[str, int] = {}
+    seen_args: dict[str, str] = {}
+    start_chunks, idx = _tool_chunks(
+        {
+            "call_id": "call-shell",
+            "name": "shell",
+            "status": "in_progress",
+            "files": [],
+        },
+        opened,
+        0,
+        seen_args,
+    )
+    end_chunks, _idx = _tool_chunks(
+        {
+            "call_id": "call-shell",
+            "name": "shell",
+            "status": "completed",
+            "raw_input": {"command": "echo hi"},
+            "output": "hi",
+            "files": [],
+        },
+        opened,
+        idx,
+        seen_args,
+    )
+    all_chunks = [*start_chunks, *end_chunks]
+    calls = [call for chunk in all_chunks for call in _chunk_calls(chunk)]
+    combined_args = "".join(str(c.get("args") or "") for c in calls)
+    assert json.loads(combined_args) == {"command": "echo hi"}
+    assert opened == {}
+
+    text: list[str] = []
+    reasoning: list[str] = []
+    tools: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for chunk in all_chunks:
+        _collect_managed_chunk(chunk, text, reasoning, tools, by_id)
+    messages = _managed_history_messages(text, reasoning, tools)
+    ai = next(message for message in messages if getattr(message, "tool_calls", None))
+    assert ai.tool_calls[0]["name"] == "shell"
+    assert ai.tool_calls[0]["args"] == {"command": "echo hi"}

@@ -2278,8 +2278,9 @@ class AgentManager:
             self._track_invocation(agent_id),
         ):
             stream_key = (agent_id, thread_id)
-            self._cancelled_streams.discard(stream_key)
-            self._active_streams.add(stream_key)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            cancelled_streams.discard(stream_key)
+            active_streams.add(stream_key)
             try:
                 self._apply_pending_bootstrap_graph_refresh(agent_id)
                 req = self._prepare_stream_request(agent_id, request)
@@ -2302,7 +2303,7 @@ class AgentManager:
                         await close_event_stream(chunk_stream)
                 self._apply_pending_bootstrap_graph_refresh(agent_id)
             finally:
-                self._active_streams.discard(stream_key)
+                active_streams.discard(stream_key)
 
     def _turn_model_access_from_request(self, request: dict[str, Any]) -> Any:
         raw = request.get("user")
@@ -2377,8 +2378,9 @@ class AgentManager:
             self._track_invocation(agent_id),
         ):
             stream_key = (agent_id, thread_id)
-            self._cancelled_streams.discard(stream_key)
-            self._active_streams.add(stream_key)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            cancelled_streams.discard(stream_key)
+            active_streams.add(stream_key)
             try:
                 self._apply_pending_bootstrap_graph_refresh(agent_id)
                 with (
@@ -2394,21 +2396,35 @@ class AgentManager:
                         await close_event_stream(chunk_stream)
                 self._apply_pending_bootstrap_graph_refresh(agent_id)
             finally:
-                self._active_streams.discard(stream_key)
+                active_streams.discard(stream_key)
+
+    def _stream_tracking_sets(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        """Return lazy stream-tracking sets so ``AgentManager.__new__`` test doubles still work."""
+        active = getattr(self, "_active_streams", None)
+        if active is None:
+            active = set()
+            self._active_streams = active
+        cancelled = getattr(self, "_cancelled_streams", None)
+        if cancelled is None:
+            cancelled = set()
+            self._cancelled_streams = cancelled
+        return active, cancelled
 
     def cancel_stream(self, agent_id: str, thread_id: str) -> None:
         """Signal octop-harness to stop the active stream for *(agent_id, thread_id)*."""
         if self._harness_manager is not None:
             stream_key = (agent_id, thread_id)
-            if stream_key in self._active_streams:
-                self._cancelled_streams.add(stream_key)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            if stream_key in active_streams:
+                cancelled_streams.add(stream_key)
             self._harness_manager.cancel(agent_id, thread_id)
 
     def consume_stream_cancelled(self, agent_id: str, thread_id: str) -> bool:
         """Return and clear whether *(agent_id, thread_id)* stopped due to ``cancel_stream``."""
         stream_key = (agent_id, thread_id)
-        if stream_key in self._cancelled_streams:
-            self._cancelled_streams.discard(stream_key)
+        _, cancelled_streams = self._stream_tracking_sets()
+        if stream_key in cancelled_streams:
+            cancelled_streams.discard(stream_key)
             return True
         return False
 

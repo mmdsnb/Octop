@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -11,6 +12,21 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SendFn = Callable[[dict[str, Any]], Awaitable[None]]
+DropFn = Callable[[], Awaitable[None] | None]
+
+DEFAULT_PUSH_TIMEOUT_SECONDS = 5.0
+
+
+async def close_websocket_quietly(
+    websocket: Any,
+    *,
+    code: int = 1001,
+    reason: str = "send timeout",
+    timeout: float = 1.0,
+) -> None:
+    """Close a WebSocket best-effort with a bounded wait for stalled transports."""
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(websocket.close(code=code, reason=reason), timeout=timeout)
 
 
 def stamp_thread_id(frame: dict[str, Any], thread_id: str) -> dict[str, Any]:
@@ -32,13 +48,16 @@ class WebSocketHub:
     thread at a time.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, push_timeout: float | None = DEFAULT_PUSH_TIMEOUT_SECONDS) -> None:
         self._connections: dict[str, SendFn] = {}
+        self._drop_callbacks: dict[str, DropFn] = {}
+        self._drop_tasks: set[asyncio.Task[None]] = set()
         self._thread_subscribers: dict[str, set[str]] = {}
         self._conn_thread: dict[str, str] = {}
         self._user_conns: dict[int, set[str]] = {}
         self._conn_user: dict[str, int] = {}
         self._active_turns: set[str] = set()
+        self._push_timeout = push_timeout
 
     def register(
         self,
@@ -46,9 +65,14 @@ class WebSocketHub:
         send_fn: SendFn,
         *,
         user_id: int | None = None,
+        on_drop: DropFn | None = None,
     ) -> None:
         self._unbind_user(connection_id)
         self._connections[connection_id] = send_fn
+        if on_drop is not None:
+            self._drop_callbacks[connection_id] = on_drop
+        else:
+            self._drop_callbacks.pop(connection_id, None)
         if user_id is None:
             return
         self._conn_user[connection_id] = user_id
@@ -58,6 +82,32 @@ class WebSocketHub:
         self.unsubscribe_connection(connection_id)
         self._unbind_user(connection_id)
         self._connections.pop(connection_id, None)
+        self._drop_callbacks.pop(connection_id, None)
+
+    def _drop_connection(self, connection_id: str) -> None:
+        drop_fn = self._drop_callbacks.pop(connection_id, None)
+        self.unregister(connection_id)
+        if drop_fn is None:
+            return
+        try:
+            maybe_coro = drop_fn()
+        except Exception:
+            logger.debug("ws hub: on_drop callback failed for %s", connection_id, exc_info=True)
+            return
+        if maybe_coro is None:
+            return
+
+        async def _run_drop() -> None:
+            with contextlib.suppress(Exception):
+                await maybe_coro
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(_run_drop())
+        self._drop_tasks.add(task)
+        task.add_done_callback(self._drop_tasks.discard)
 
     def _unbind_user(self, connection_id: str) -> None:
         user_id = self._conn_user.pop(connection_id, None)
@@ -122,7 +172,21 @@ class WebSocketHub:
             logger.debug("ws hub: connection %s not found", connection_id)
             return
         try:
-            await send_fn(frame)
+            coro = send_fn(frame)
+            if self._push_timeout is not None and self._push_timeout > 0:
+                await asyncio.wait_for(coro, timeout=self._push_timeout)
+            else:
+                await coro
+        except TimeoutError:
+            logger.warning(
+                "ws hub: push timed out after %.1fs for %s; dropping stalled connection",
+                self._push_timeout,
+                connection_id,
+            )
+            self._drop_connection(connection_id)
+        except ConnectionError:
+            logger.warning("ws hub: push connection lost for %s; dropping", connection_id)
+            self._drop_connection(connection_id)
         except Exception:
             logger.exception("ws hub: push failed for %s", connection_id)
 
@@ -164,4 +228,11 @@ class WebSocketHub:
         return len(self._connections)
 
 
-__all__ = ["SendFn", "WebSocketHub", "stamp_thread_id"]
+__all__ = [
+    "DEFAULT_PUSH_TIMEOUT_SECONDS",
+    "DropFn",
+    "SendFn",
+    "WebSocketHub",
+    "close_websocket_quietly",
+    "stamp_thread_id",
+]

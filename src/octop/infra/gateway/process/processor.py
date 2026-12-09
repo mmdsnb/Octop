@@ -1299,7 +1299,7 @@ class GlobalProcessor:
                     yield ev
             finally:
                 await close_event_stream(turn_stream)
-            stream_ok = True
+            stream_ok = not _stream_was_cancelled(self._agent_manager, agent_id, thread_id)
             hitl_paused = projection_state.hitl_paused
         except Exception as exc:
             await self._record_stream_error(
@@ -1692,7 +1692,7 @@ class GlobalProcessor:
                     user_id=user_id,
                 )
                 yield _maybe_stamp_team_host(chunk, agent_id, team_host)
-            stream_ok = True
+            stream_ok = not _stream_was_cancelled(self._agent_manager, agent_id, thread_id)
         except Exception as exc:
             await self._record_stream_error(
                 user_id=user_id, agent_id=agent_id, thread_id=thread_id, exc=exc
@@ -1790,7 +1790,7 @@ class GlobalProcessor:
                             live=saw_tool_call,
                         )
                     yield _maybe_stamp_team_host(chunk, agent_id, team_host)
-                completed = True
+                completed = not _stream_was_cancelled(self._agent_manager, agent_id, thread_id)
         except Exception as exc:
             await self._record_stream_error(
                 user_id=user_id, agent_id=agent_id, thread_id=thread_id, exc=exc
@@ -2550,3 +2550,11 @@ def _mcp_server_names(raw: Any) -> list[str] | None:
         names = [str(key).strip() for key in raw if str(key).strip()]
         return names or None
     return None
+
+
+def _stream_was_cancelled(agent_manager: Any, agent_id: str, thread_id: str) -> bool:
+    """Return True only when *agent_manager* explicitly flags a cancelled stream."""
+    consume = getattr(agent_manager, "consume_stream_cancelled", None)
+    if not callable(consume):
+        return False
+    return consume(agent_id, thread_id) is True

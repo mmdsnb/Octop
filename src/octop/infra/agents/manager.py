@@ -637,6 +637,8 @@ class AgentManager:
         # one thread interleave LangGraph checkpoint writes.
         self._thread_execution_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active_invocations: dict[str, int] = {}
+        self._active_streams: set[tuple[str, str]] = set()
+        self._cancelled_streams: set[tuple[str, str]] = set()
         # Background workspace archives of CubeSandbox turns (one task per agent).
         self._archive_tasks: dict[str, asyncio.Task[None]] = {}
         self._invocation_waiters: dict[str, int] = {}
@@ -2275,26 +2277,33 @@ class AgentManager:
             self._thread_execution_lock(agent_id, thread_id),
             self._track_invocation(agent_id),
         ):
-            self._apply_pending_bootstrap_graph_refresh(agent_id)
-            req = self._prepare_stream_request(agent_id, request)
-            await attach_managed_turn(self, agent_id, req)
-            from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
-                bind_turn_file_target,
-            )
+            stream_key = (agent_id, thread_id)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            cancelled_streams.discard(stream_key)
+            active_streams.add(stream_key)
+            try:
+                self._apply_pending_bootstrap_graph_refresh(agent_id)
+                req = self._prepare_stream_request(agent_id, request)
+                await attach_managed_turn(self, agent_id, req)
+                from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
+                    bind_turn_file_target,
+                )
 
-            with (
-                hitl_thread_scope(thread_id_from_request(req)),
-                turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
-                self._turn_model_access_from_request(req),
-                bind_turn_file_target(req),
-            ):
-                chunk_stream = self._harness_manager.stream(agent_id, cast(Any, req))
-                try:
-                    async for chunk in chunk_stream:
-                        yield chunk
-                finally:
-                    await close_event_stream(chunk_stream)
-            self._apply_pending_bootstrap_graph_refresh(agent_id)
+                with (
+                    hitl_thread_scope(thread_id_from_request(req)),
+                    turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
+                    self._turn_model_access_from_request(req),
+                    bind_turn_file_target(req),
+                ):
+                    chunk_stream = self._harness_manager.stream(agent_id, cast(Any, req))
+                    try:
+                        async for chunk in chunk_stream:
+                            yield chunk
+                    finally:
+                        await close_event_stream(chunk_stream)
+                self._apply_pending_bootstrap_graph_refresh(agent_id)
+            finally:
+                active_streams.discard(stream_key)
 
     def _turn_model_access_from_request(self, request: dict[str, Any]) -> Any:
         raw = request.get("user")
@@ -2368,24 +2377,56 @@ class AgentManager:
             self._thread_execution_lock(agent_id, thread_id),
             self._track_invocation(agent_id),
         ):
-            self._apply_pending_bootstrap_graph_refresh(agent_id)
-            with (
-                hitl_thread_scope(thread_id),
-                turn_model_scope(self._stream_model_label(agent_id, {}, thread_id)),
-                self._turn_model_access_for_thread(thread_id),
-            ):
-                chunk_stream = self._harness_manager.resume_hitl(agent_id, thread_id, decisions)
-                try:
-                    async for chunk in chunk_stream:
-                        yield chunk
-                finally:
-                    await close_event_stream(chunk_stream)
-            self._apply_pending_bootstrap_graph_refresh(agent_id)
+            stream_key = (agent_id, thread_id)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            cancelled_streams.discard(stream_key)
+            active_streams.add(stream_key)
+            try:
+                self._apply_pending_bootstrap_graph_refresh(agent_id)
+                with (
+                    hitl_thread_scope(thread_id),
+                    turn_model_scope(self._stream_model_label(agent_id, {}, thread_id)),
+                    self._turn_model_access_for_thread(thread_id),
+                ):
+                    chunk_stream = self._harness_manager.resume_hitl(agent_id, thread_id, decisions)
+                    try:
+                        async for chunk in chunk_stream:
+                            yield chunk
+                    finally:
+                        await close_event_stream(chunk_stream)
+                self._apply_pending_bootstrap_graph_refresh(agent_id)
+            finally:
+                active_streams.discard(stream_key)
+
+    def _stream_tracking_sets(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        """Return lazy stream-tracking sets so ``AgentManager.__new__`` test doubles still work."""
+        active = getattr(self, "_active_streams", None)
+        if active is None:
+            active = set()
+            self._active_streams = active
+        cancelled = getattr(self, "_cancelled_streams", None)
+        if cancelled is None:
+            cancelled = set()
+            self._cancelled_streams = cancelled
+        return active, cancelled
 
     def cancel_stream(self, agent_id: str, thread_id: str) -> None:
         """Signal octop-harness to stop the active stream for *(agent_id, thread_id)*."""
         if self._harness_manager is not None:
+            stream_key = (agent_id, thread_id)
+            active_streams, cancelled_streams = self._stream_tracking_sets()
+            if stream_key in active_streams:
+                cancelled_streams.add(stream_key)
             self._harness_manager.cancel(agent_id, thread_id)
+
+    def consume_stream_cancelled(self, agent_id: str, thread_id: str) -> bool:
+        """Return and clear whether *(agent_id, thread_id)* stopped due to ``cancel_stream``."""
+        stream_key = (agent_id, thread_id)
+        _, cancelled_streams = self._stream_tracking_sets()
+        if stream_key in cancelled_streams:
+            cancelled_streams.discard(stream_key)
+            return True
+        return False
 
     def get_thread_model(self, agent_id: str, thread_id: str) -> str | None:
         if self._harness_manager is None:

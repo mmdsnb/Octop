@@ -184,6 +184,8 @@ interface ChatInputActionsRowProps {
     mcp_server_name: string;
     label: string;
     kind: string;
+    avatar_icon?: string | null;
+    avatar_url?: string | null;
   }[];
   selectedConnectors?: string[];
   onConnectorsChange?: (names: string[]) => void;
@@ -543,7 +545,10 @@ export default function ChatInputActionsRow({
     return (
       modelOptionLabel(model).toLowerCase().includes(modelQueryNormalized) ||
       model.model.toLowerCase().includes(modelQueryNormalized) ||
-      model.provider_name.toLowerCase().includes(modelQueryNormalized)
+      model.provider_name.toLowerCase().includes(modelQueryNormalized) ||
+      (model.provider_display_name ?? "")
+        .toLowerCase()
+        .includes(modelQueryNormalized)
     );
   });
   const autoLabel = t("chat.modelAuto", "Auto");

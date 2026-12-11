@@ -40,6 +40,7 @@ import {
   syncSessionConversationMode,
   syncSessionHitlPolicy,
   syncSessionMode,
+  syncSessionModel,
 } from "./useSessions";
 import { isTeamAgent } from "../../../utils/teamAgent";
 import * as chatStore from "./chatStore";
@@ -61,6 +62,18 @@ type ChatConnectorOption = {
   label: string;
   kind: string;
   default_open?: boolean;
+};
+
+type NewChatDraft = {
+  agentId: string | null | undefined;
+  modelOverride?: {
+    model: string | null;
+    mode: "auto" | "enabled" | "disabled";
+    effort: string | null;
+  };
+  conversationMode?: ConversationMode;
+  hitlPolicy?: HitlSessionPolicy;
+  sessionMode?: string;
 };
 
 function sameIds(left: string[], right: string[]): boolean {
@@ -144,6 +157,25 @@ export function useChatComposerResources(
     agentId: string | null;
     options: ChatConnectorOption[];
   } | null>(null);
+  const [connectorCatalog, setConnectorCatalog] = useState<{
+    agentId: string | null | undefined;
+    ready: boolean;
+  } | null>(null);
+  const connectorsReady =
+    !agentsLoading &&
+    (teamHost ||
+      (connectorCatalog !== null &&
+        connectorCatalog.agentId === (resolvedAgentId ?? null) &&
+        connectorCatalog.ready));
+  const sessionSourceRef = useRef<{
+    agentId: string | null | undefined;
+    isNew: boolean;
+    promotedThreadId: string | null;
+  }>({
+    agentId: resolvedAgentId,
+    isNew: isNewSession,
+    promotedThreadId: null,
+  });
   const [modelCatalog, setModelCatalog] = useState<{
     agentId: string | null | undefined;
     models: ResolvedModel[];
@@ -184,11 +216,24 @@ export function useChatComposerResources(
       }
     >
   >({});
+  const [newChatDraft, setNewChatDraft] = useState<NewChatDraft | null>(null);
+  const updateNewChatDraft = useCallback(
+    (patch: Partial<Omit<NewChatDraft, "agentId">>) => {
+      setNewChatDraft((current) => ({
+        ...(current && current.agentId === resolvedAgentId ? current : {}),
+        agentId: resolvedAgentId,
+        ...patch,
+      }));
+    },
+    [resolvedAgentId],
+  );
 
   useEffect(() => {
     composerTouchedRef.current = false;
     knowledgeCatalogRef.current = null;
     connectorCatalogRef.current = null;
+    setConnectorCatalog(null);
+    setNewChatDraft(null);
     // Selections are remembered per expert (localStorage below); never carry
     // the previous expert's catalog or in-memory selection across the switch.
     setSelectedKnowledgeBaseIds([]);
@@ -198,25 +243,71 @@ export function useChatComposerResources(
   }, [resolvedAgentId]);
 
   useEffect(() => {
-    if (isNewSession) composerTouchedRef.current = false;
-  }, [isNewSession]);
+    if (activeThreadId) setNewChatDraft(null);
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    const prev = sessionSourceRef.current;
+    if (prev.agentId !== resolvedAgentId) {
+      sessionSourceRef.current = {
+        agentId: resolvedAgentId,
+        isNew: isNewSession,
+        promotedThreadId: null,
+      };
+      composerTouchedRef.current = false;
+    } else if (isNewSession) {
+      // Entering a fresh blank chat from an existing thread resets touched
+      // state. Promoting null -> __pending__ -> thr_new stays within the same
+      // new chat and must keep the user's MCP / knowledge-base selections.
+      if (!prev.isNew && !activeThreadId) {
+        composerTouchedRef.current = false;
+      }
+      sessionSourceRef.current = {
+        agentId: resolvedAgentId,
+        isNew: true,
+        promotedThreadId: null,
+      };
+    } else if (prev.isNew && activeThreadId) {
+      // Sending the first turn promotes a new chat (null / __pending__) into a
+      // real thread id. Keep the new chat's applied expert defaults instead of
+      // reverting to stale per-agent localStorage on turn 2.
+      sessionSourceRef.current = {
+        agentId: resolvedAgentId,
+        isNew: false,
+        promotedThreadId: activeThreadId,
+      };
+    } else if (prev.promotedThreadId !== activeThreadId) {
+      sessionSourceRef.current = {
+        agentId: resolvedAgentId,
+        isNew: false,
+        promotedThreadId: null,
+      };
+    }
+  }, [resolvedAgentId, activeThreadId, isNewSession]);
+
+  const activeDraft =
+    !activeThreadId && newChatDraft && newChatDraft.agentId === resolvedAgentId
+      ? newChatDraft
+      : undefined;
+  const localOverride = activeThreadId
+    ? conversationOverrides[activeThreadId]
+    : activeDraft?.modelOverride;
 
   // The chat picker shows an explicit choice only: this thread's override, or
   // the expert's default model. Account preferred model is an auto-route
   // priority on the server and stays unselected here (Auto).
   useEffect(() => {
-    const local = activeThreadId
-      ? conversationOverrides[activeThreadId]
-      : undefined;
     setSelectedModel(
-      local ? local.model : stickyModelValue || expertDefaultModel || null,
+      localOverride
+        ? localOverride.model
+        : stickyModelValue || expertDefaultModel || null,
     );
   }, [
     resolvedAgentId,
     activeThreadId,
     stickyModelValue,
     expertDefaultModel,
-    conversationOverrides,
+    localOverride,
   ]);
 
   useEffect(() => {
@@ -224,20 +315,17 @@ export function useChatComposerResources(
     const capability = availableModels.find(
       (model) => `${model.provider_name}/${model.model}` === selectedModel,
     )?.reasoning_config;
-    const local = activeThreadId
-      ? conversationOverrides[activeThreadId]
-      : undefined;
     setReasoningMode(
-      local
-        ? local.mode
+      localOverride
+        ? localOverride.mode
         : stickyReasoningMode ||
             defaults?.mode ||
             capability?.default_mode ||
             "auto",
     );
     setReasoningEffort(
-      local
-        ? local.effort
+      localOverride
+        ? localOverride.effort
         : stickyReasoningEffort ||
             defaults?.effort ||
             capability?.default_effort ||
@@ -250,26 +338,49 @@ export function useChatComposerResources(
     stickyReasoningEffort,
     modelReasoning,
     availableModels,
-    conversationOverrides,
+    localOverride,
   ]);
 
   useEffect(() => {
+    if (!activeThreadId) {
+      setConversationMode(activeDraft?.conversationMode ?? expertDefaultMode);
+      return;
+    }
+    if (stickyConversationMode) {
+      setConversationMode(parseConversationMode(stickyConversationMode));
+      return;
+    }
     setConversationMode(
-      isNewSession
-        ? expertDefaultMode
-        : parseConversationMode(stickyConversationMode),
+      isNewSession ? expertDefaultMode : DEFAULT_CONVERSATION_MODE,
     );
-  }, [isNewSession, stickyConversationMode, activeThreadId, expertDefaultMode]);
+  }, [
+    isNewSession,
+    stickyConversationMode,
+    activeThreadId,
+    expertDefaultMode,
+    activeDraft?.conversationMode,
+  ]);
 
   useEffect(() => {
-    setHitlPolicy(
-      isNewSession
-        ? expertYolo
-          ? { mode: "allow_all" }
-          : DEFAULT_HITL_SESSION_POLICY
-        : parseHitlSessionPolicy(stickyHitlPolicy),
-    );
-  }, [isNewSession, stickyHitlPolicy, activeThreadId, expertYolo]);
+    const defaultNewHitl: HitlSessionPolicy = expertYolo
+      ? { mode: "allow_all" }
+      : DEFAULT_HITL_SESSION_POLICY;
+    if (!activeThreadId) {
+      setHitlPolicy(activeDraft?.hitlPolicy ?? defaultNewHitl);
+      return;
+    }
+    if (stickyHitlPolicy) {
+      setHitlPolicy(parseHitlSessionPolicy(stickyHitlPolicy));
+      return;
+    }
+    setHitlPolicy(isNewSession ? defaultNewHitl : DEFAULT_HITL_SESSION_POLICY);
+  }, [
+    isNewSession,
+    stickyHitlPolicy,
+    activeThreadId,
+    expertYolo,
+    activeDraft?.hitlPolicy,
+  ]);
 
   const expertSessionMode =
     pinnedSessionMode ||
@@ -284,15 +395,18 @@ export function useChatComposerResources(
       setSessionMode("");
       return;
     }
-    const sticky =
-      !isNewSession && stickySessionMode ? stickySessionMode.trim() : "";
+    if (!activeThreadId) {
+      setSessionMode(activeDraft?.sessionMode || expertSessionMode);
+      return;
+    }
+    const sticky = stickySessionMode ? stickySessionMode.trim() : "";
     setSessionMode(sticky || expertSessionMode);
   }, [
     expert?.kind,
-    isNewSession,
     stickySessionMode,
     activeThreadId,
     expertSessionMode,
+    activeDraft?.sessionMode,
   ]);
 
   useEffect(() => {
@@ -307,12 +421,19 @@ export function useChatComposerResources(
     const agentKey = resolvedAgentId ?? null;
     const applyConnectorOptions = (options: ChatConnectorOption[]) => {
       connectorCatalogRef.current = { agentId: agentKey, options };
+      setConnectorCatalog((current) =>
+        current && current.agentId === agentKey && current.ready
+          ? current
+          : { agentId: agentKey, ready: true },
+      );
       setChatConnectors((current) => (current === options ? current : options));
       const allowed = new Set(options.map((o) => o.mcp_server_name));
       const defaults = withDefaultOpenKnowledgeBases(
         options.filter((o) => o.default_open).map((o) => o.mcp_server_name),
         expertMcpServers ?? [],
       );
+      const ignoreSaved =
+        isNewSession || sessionSourceRef.current.promotedThreadId !== null;
       setSelectedConnectors((prev) => {
         const next = resolveInitialConnectors({
           prev,
@@ -326,7 +447,7 @@ export function useChatComposerResources(
           // once before the expert row exists; that partial result must
           // not block expert / default-open picks when they arrive.
           ignorePrev: !composerTouchedRef.current,
-          ignoreSaved: isNewSession,
+          ignoreSaved,
           preferPrev: composerTouchedRef.current,
         });
         return sameIds(prev, next) ? prev : next;
@@ -370,6 +491,10 @@ export function useChatComposerResources(
                 : i.default_open === true && i.owner_user_id === currentUserId,
             }));
           applyConnectorOptions(options);
+        })
+        .catch(() => {
+          // Leave connectorsReady false on load error so turns omit
+          // payload.mcp_servers and fall back to server-side agent defaults.
         });
     };
     loadConnectors();
@@ -426,6 +551,8 @@ export function useChatComposerResources(
         bridgeDefaults,
         (expertKnowledgeBaseIds ?? []).filter((id) => allowed.has(id)),
       );
+      const ignoreSaved =
+        isNewSession || sessionSourceRef.current.promotedThreadId !== null;
       setSelectedKnowledgeBaseIds((previous) => {
         const base = resolveInitialConnectors({
           // resolver is selection-generic (string ids)
@@ -439,7 +566,7 @@ export function useChatComposerResources(
           defaults,
           allowed,
           ignorePrev: !composerTouchedRef.current,
-          ignoreSaved: isNewSession,
+          ignoreSaved,
           preferPrev: composerTouchedRef.current,
         });
         const next =
@@ -577,6 +704,7 @@ export function useChatComposerResources(
         return;
       }
       composerTouchedRef.current = true;
+      setConnectorCatalog({ agentId: resolvedAgentId ?? null, ready: true });
       setSelectedConnectors(names);
       if (resolvedAgentId) saveConnectors(resolvedAgentId, names);
     },
@@ -616,6 +744,15 @@ export function useChatComposerResources(
             effort: nextEffort,
           },
         }));
+        syncSessionModel(activeThreadId, model, nextMode, nextEffort);
+      } else {
+        updateNewChatDraft({
+          modelOverride: {
+            model,
+            mode: nextMode,
+            effort: nextEffort,
+          },
+        });
       }
       if (
         persistThreadSettings &&
@@ -638,6 +775,7 @@ export function useChatComposerResources(
       modelReasoning,
       persistThreadSettings,
       resolvedAgentId,
+      updateNewChatDraft,
     ],
   );
 
@@ -649,10 +787,9 @@ export function useChatComposerResources(
     if (!modelsReady) return;
     // A failed or empty ACP probe is not proof that the stored id is gone.
     if (isManagedExpert && availableModels.length === 0) return;
-    const local = activeThreadId
-      ? conversationOverrides[activeThreadId]
-      : undefined;
-    const override = local ? local.model : stickyModelValue || null;
+    const override = localOverride
+      ? localOverride.model
+      : stickyModelValue || null;
     if (
       override &&
       override !== expertDefaultModel &&
@@ -666,7 +803,7 @@ export function useChatComposerResources(
     activeThreadId,
     stickyModelValue,
     expertDefaultModel,
-    conversationOverrides,
+    localOverride,
     availableModels,
     modelsReady,
     isManagedExpert,
@@ -686,6 +823,15 @@ export function useChatComposerResources(
             effort,
           },
         }));
+        syncSessionModel(activeThreadId, selectedModel, mode, effort);
+      } else {
+        updateNewChatDraft({
+          modelOverride: {
+            model: selectedModel,
+            mode,
+            effort,
+          },
+        });
       }
       if (
         persistThreadSettings &&
@@ -699,7 +845,13 @@ export function useChatComposerResources(
         });
       }
     },
-    [activeThreadId, persistThreadSettings, resolvedAgentId, selectedModel],
+    [
+      activeThreadId,
+      persistThreadSettings,
+      resolvedAgentId,
+      selectedModel,
+      updateNewChatDraft,
+    ],
   );
 
   const handleConversationModeChange = useCallback(
@@ -711,6 +863,8 @@ export function useChatComposerResources(
           mode,
           chatStore.getSnapshot(activeThreadId).pendingPlanPath,
         );
+      } else {
+        updateNewChatDraft({ conversationMode: mode });
       }
       if (
         persistThreadSettings &&
@@ -724,7 +878,12 @@ export function useChatComposerResources(
         });
       }
     },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
+    [
+      activeThreadId,
+      persistThreadSettings,
+      resolvedAgentId,
+      updateNewChatDraft,
+    ],
   );
 
   const handleHitlPolicyChange = useCallback(
@@ -733,6 +892,8 @@ export function useChatComposerResources(
       setHitlPolicy(next);
       if (activeThreadId) {
         syncSessionHitlPolicy(activeThreadId, next);
+      } else {
+        updateNewChatDraft({ hitlPolicy: next });
       }
       if (
         persistThreadSettings &&
@@ -746,7 +907,12 @@ export function useChatComposerResources(
         });
       }
     },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
+    [
+      activeThreadId,
+      persistThreadSettings,
+      resolvedAgentId,
+      updateNewChatDraft,
+    ],
   );
 
   const handleSessionModeChange = useCallback(
@@ -756,6 +922,8 @@ export function useChatComposerResources(
       setSessionMode(next);
       if (activeThreadId) {
         syncSessionMode(activeThreadId, next);
+      } else {
+        updateNewChatDraft({ sessionMode: next });
       }
       if (
         persistThreadSettings &&
@@ -768,7 +936,12 @@ export function useChatComposerResources(
         });
       }
     },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
+    [
+      activeThreadId,
+      persistThreadSettings,
+      resolvedAgentId,
+      updateNewChatDraft,
+    ],
   );
 
   return {
@@ -785,6 +958,7 @@ export function useChatComposerResources(
     sessionMode,
     handleSessionModeChange,
     selectedConnectors,
+    connectorsReady,
     selectedKnowledgeBaseIds,
     chatConnectors,
     chatKnowledgeBases,

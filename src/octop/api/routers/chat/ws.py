@@ -29,10 +29,47 @@ from octop.infra.gateway.steer import SteerAdmitOk, SteerAdmitReject, SteerCoord
 from octop.infra.gateway.steer.types import preview_text
 from octop.infra.gateway.threads import thread_visible_to
 from octop.infra.gateway.ws import WS_CHANNEL_ID
+from octop.infra.gateway.ws.ws_hub import close_websocket_quietly
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Dashboard sends `{type: "ping"}` every 25s (`CHAT_WS_PING_MS`); allow >3 missed
+# heartbeats before closing half-open connections.
+CHAT_WS_RECEIVE_TIMEOUT_SECONDS = 90.0
+
+
+async def _receive_ws_text_or_drop(
+    websocket: WebSocket,
+    *,
+    dropped: asyncio.Event,
+    timeout: float,
+) -> str | None:
+    """Wait for the next WS text frame unless *dropped* fires or *timeout* elapses."""
+    recv_task = asyncio.create_task(websocket.receive_text())
+    drop_task = asyncio.create_task(dropped.wait())
+    try:
+        done, pending = await asyncio.wait(
+            {recv_task, drop_task},
+            timeout=timeout if timeout > 0 else None,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        if not done:
+            raise TimeoutError
+        if dropped.is_set() and recv_task not in done:
+            return None
+        return recv_task.result()
+    except BaseException:
+        for task in (recv_task, drop_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(recv_task, drop_task, return_exceptions=True)
+        raise
 
 
 def _ws_thread_visible(row: Any, agent_id: str, user_id: int) -> bool:
@@ -102,11 +139,32 @@ async def dashboard_chat_ws(
             return
         await websocket.send_text(payload)
 
-    hub.register(connection_id, send_frame)
+    dropped = asyncio.Event()
+
+    async def drop_stalled() -> None:
+        dropped.set()
+        await close_websocket_quietly(websocket, reason="send timeout")
+
+    hub.register(connection_id, send_frame, on_drop=drop_stalled)
 
     try:
-        while websocket.application_state == WebSocketState.CONNECTED:
-            raw = await websocket.receive_text()
+        while websocket.application_state == WebSocketState.CONNECTED and not dropped.is_set():
+            try:
+                raw = await _receive_ws_text_or_drop(
+                    websocket,
+                    dropped=dropped,
+                    timeout=CHAT_WS_RECEIVE_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                logger.info(
+                    "dashboard chat ws idle timeout connection=%s agent=%s",
+                    connection_id,
+                    agent_id,
+                )
+                await close_websocket_quietly(websocket, reason="idle timeout")
+                break
+            if raw is None:
+                break
             try:
                 payload = json.loads(raw)
             except json.JSONDecodeError:
@@ -192,6 +250,7 @@ async def dashboard_chat_ws(
                         },
                     )
                 server.app_runtime.agent_registry.cancel_stream(agent_id, thread_id)
+                gateway.session_executions.cancel(thread_id)
                 continue
 
             if msg_type == "steer_remove":

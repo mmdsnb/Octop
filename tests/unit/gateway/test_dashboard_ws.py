@@ -1176,3 +1176,90 @@ async def test_ws_channel_pure_text_stream_is_never_preempted() -> None:
     types = [f["type"] for f in frames]
     assert "steer.drained" in types
     assert types[-1] == "turn.ended"
+
+
+@pytest.mark.asyncio
+async def test_ws_hub_push_timeout_drops_stalled_subscriber_without_blocking_others() -> None:
+    import asyncio
+
+    hub = WebSocketHub(push_timeout=0.05)
+    never = asyncio.Event()
+    dropped = asyncio.Event()
+    healthy_frames: list[dict[str, Any]] = []
+    stalled_calls = 0
+
+    async def stalled_send(_frame: dict[str, Any]) -> None:
+        nonlocal stalled_calls
+        stalled_calls += 1
+        await never.wait()
+
+    async def on_drop() -> None:
+        dropped.set()
+
+    async def healthy_send(frame: dict[str, Any]) -> None:
+        healthy_frames.append(frame)
+
+    hub.register("stalled", stalled_send, on_drop=on_drop)
+    hub.register("healthy", healthy_send)
+    hub.subscribe("thread-1", "stalled")
+    hub.subscribe("thread-1", "healthy")
+
+    await asyncio.wait_for(
+        hub.push_to_thread("thread-1", {"type": "turn.started"}),
+        timeout=0.5,
+    )
+    await asyncio.wait_for(dropped.wait(), timeout=0.5)
+
+    await hub.push_to_thread("thread-1", {"type": "token", "content": "ok"})
+    assert stalled_calls == 1
+    assert healthy_frames == [
+        {"type": "turn.started", "thread_id": "thread-1"},
+        {"type": "token", "content": "ok", "thread_id": "thread-1"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_ws_hub_push_connection_error_drops_subscriber() -> None:
+    hub = WebSocketHub(push_timeout=0.5)
+    calls = 0
+
+    async def broken_send(_frame: dict[str, Any]) -> None:
+        nonlocal calls
+        calls += 1
+        raise ConnectionResetError("peer reset")
+
+    hub.register("broken", broken_send)
+    hub.subscribe("thread-1", "broken")
+
+    await hub.push_to_thread("thread-1", {"type": "token", "content": "first"})
+    await hub.push_to_thread("thread-1", {"type": "token", "content": "second"})
+
+    assert calls == 1
+    assert hub.has_subscribers("thread-1") is False
+
+
+@pytest.mark.asyncio
+async def test_receive_ws_text_or_drop_handles_drop_and_idle_timeout() -> None:
+    import asyncio
+
+    from octop.api.routers.chat.ws import _receive_ws_text_or_drop
+
+    class _BlockedWs:
+        async def receive_text(self) -> str:
+            await asyncio.Event().wait()
+            return ""
+
+    dropped = asyncio.Event()
+    dropped.set()
+    result = await asyncio.wait_for(
+        _receive_ws_text_or_drop(_BlockedWs(), dropped=dropped, timeout=5.0),  # type: ignore[arg-type]
+        timeout=0.5,
+    )
+    assert result is None
+
+    with pytest.raises(TimeoutError):
+        await _receive_ws_text_or_drop(
+            _BlockedWs(),  # type: ignore[arg-type]
+            dropped=asyncio.Event(),
+            timeout=0.03,
+        )

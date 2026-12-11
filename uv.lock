@@ -2607,7 +2607,7 @@ wheels = [
 
 [[package]]
 name = "octop"
-version = "1.0.3b9"
+version = "1.0.3b12"
 source = { editable = "." }
 dependencies = [
     { name = "acme" },
@@ -2733,7 +2733,7 @@ requires-dist = [
     { name = "mss", marker = "extra == 'desktop'", specifier = ">=9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
     { name = "octop-browser", git = "https://github.com/mmdsnb/octop-browser.git?branch=main" },
-    { name = "octop-gateway", specifier = ">=1.0.6" },
+    { name = "octop-gateway", specifier = ">=1.0.7" },
     { name = "octop-harness", extras = ["all", "cubesandbox-native", "remote-backends"], git = "https://github.com/mmdsnb/octop-harness.git?branch=main" },
     { name = "octop-memory", specifier = ">=1.0.8" },
     { name = "onnxruntime", marker = "extra == 'knowledge-ocr'", specifier = ">=1.17" },
@@ -2802,7 +2802,7 @@ dependencies = [
 
 [[package]]
 name = "octop-gateway"
-version = "1.0.6"
+version = "1.0.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -2820,15 +2820,15 @@ dependencies = [
     { name = "websockets" },
     { name = "wecom-aibot-sdk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/db/8459914996c201cc2c3929110e1bc23a8d0218273d28290ec0c609ff75f1/octop_gateway-1.0.6.tar.gz", hash = "sha256:0cd98d61e81f707184ec3c904df2db03c89f997a17587059298a4e5cce32bd53", size = 734995, upload-time = "2026-12-03T03:24:24.967Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/f4/e48b279bc252228fab9ce9686d7ac91c61c8989c8fc973e1230d446782ac/octop_gateway-1.0.7.tar.gz", hash = "sha256:fa11040e60b2f473c8b97a02a07061edb5cc81898aaafec863c70b37cfccc9da", size = 775115, upload-time = "2026-12-09T02:44:38.262Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/a1/355ae7c4c195c97d5aab3aeaef24c2fd51b219cbf11879e7640dca4b2454/octop_gateway-1.0.6-py3-none-any.whl", hash = "sha256:33769e5ec51ef53441be5578b1c2e03f70cdf23d3225c78578d85b93ab20f9b3", size = 227323, upload-time = "2026-12-03T03:24:24.01Z" },
+    { url = "https://files.pythonhosted.org/packages/25/9c/444b5d2b6ba9058285efb40018d7532085732782733f041d8168dd4ab48c/octop_gateway-1.0.7-py3-none-any.whl", hash = "sha256:4362c3d430599f764702c9e0b752af91199f8910cf8943fe291933f7bd6d071b", size = 254020, upload-time = "2026-12-09T02:44:37.075Z" },
 ]
 
 [[package]]
 name = "octop-harness"
-version = "1.0.14"
-source = { git = "https://github.com/mmdsnb/octop-harness.git?branch=main#34ba16f12998c69e11146217a4ddf8b77076c085" }
+version = "1.0.15"
+source = { git = "https://github.com/mmdsnb/octop-harness.git?branch=main#02b8736bdc795e99958d3d1388ee3c5bd08ab991" }
 dependencies = [
     { name = "deepagents" },
     { name = "httpx" },

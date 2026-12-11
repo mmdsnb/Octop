@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketState
 from octop.api.deps import resolve_user_from_token
 from octop.api.routers.chat.sse import json_chunk_default
 from octop.infra.errors import OctopError
+from octop.infra.gateway.ws.ws_hub import close_websocket_quietly
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,10 @@ async def dashboard_notifications_ws(
             json.dumps(frame, ensure_ascii=False, default=json_chunk_default),
         )
 
-    hub.register(connection_id, send_frame, user_id=user.id)
+    async def drop_stalled() -> None:
+        await close_websocket_quietly(websocket, reason="send timeout")
+
+    hub.register(connection_id, send_frame, user_id=user.id, on_drop=drop_stalled)
 
     try:
         while websocket.application_state == WebSocketState.CONNECTED:

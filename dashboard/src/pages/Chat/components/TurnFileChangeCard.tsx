@@ -24,6 +24,10 @@ import styles from "../index.module.less";
 const FILE_CHANGE_PREVIEW = 4;
 // Delay before retrying an empty summary right after a turn settles.
 const SUMMARY_RETRY_MS = 800;
+// Minimum gap between live-id probes for the same message id; the message
+// list re-renders on every status/execution poll, so without this a poll loop
+// would re-run the probe (and its summary requests) on every tick.
+const LIVE_ID_PROBE_INTERVAL_MS = 5000;
 
 // The message list virtualizes turns, so scrolling remounts this card;
 // cache summaries per turn (an empty summary is a cheap cached miss) so
@@ -137,9 +141,28 @@ export default function TurnFileChangeCard({
   useEffect(() => {
     setResolvedMessageId(null);
   }, [messageId]);
+  // The parent re-renders on every status/execution poll with a fresh
+  // `messages` array, which would otherwise re-run this effect (and its
+  // turnSummary/latestMessage probes) on each render — a poll loop turning
+  // into a request storm. Read `messages` through a ref (so churn never
+  // re-triggers or cancels the probe) and throttle the live-id probe to at
+  // most once per message id every few seconds, so a checkpoint written late
+  // is still picked up without hammering the endpoint.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const liveIdProbeRef = useRef<{ id: string; at: number } | null>(null);
   useEffect(() => {
     if (!isLatestTurn || !agentId || !threadId || !messageId || streaming)
       return;
+    const last = liveIdProbeRef.current;
+    const now = Date.now();
+    if (
+      last &&
+      last.id === messageId &&
+      now - last.at < LIVE_ID_PROBE_INTERVAL_MS
+    )
+      return;
+    liveIdProbeRef.current = { id: messageId, at: now };
     let cancelled = false;
     void (async () => {
       try {
@@ -172,7 +195,7 @@ export default function TurnFileChangeCard({
         );
         if (
           cancelled ||
-          !checkpointMatchesGroup(summary.files, messages, agentId)
+          !checkpointMatchesGroup(summary.files, messagesRef.current, agentId)
         ) {
           return;
         }
@@ -188,7 +211,7 @@ export default function TurnFileChangeCard({
     return () => {
       cancelled = true;
     };
-  }, [isLatestTurn, agentId, threadId, messageId, streaming, messages]);
+  }, [isLatestTurn, agentId, threadId, messageId, streaming]);
 
   const effectiveMessageId = resolvedMessageId ?? messageId;
   const canCheckpoint = Boolean(agentId && threadId && effectiveMessageId);

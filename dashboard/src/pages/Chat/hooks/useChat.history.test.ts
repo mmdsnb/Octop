@@ -4,6 +4,7 @@ import {
   octopThreadsApi,
   type OctopThreadHistory,
 } from "../../../api/modules/octopThreads";
+import { ApiResponseError } from "../../../api/responseError";
 import * as chatStore from "./chatStore";
 import { useChat } from "./useChat";
 import {
@@ -76,6 +77,40 @@ describe("history failures", () => {
     expect(result.current.historyError).toBe(false);
     expect(chatStore.getSnapshot(thread).historyHydrated).toBe(true);
     expect(chatStore.getSnapshot(thread).messages[0].content).toBe("restored");
+  });
+
+  it("does not raise the retry banner for a deleted agent/thread (404)", async () => {
+    vi.spyOn(octopThreadsApi, "history").mockRejectedValue(
+      new ApiResponseError(
+        404,
+        { code: "AGENT_MISSING", message: "智能体不存在" },
+        null,
+      ),
+    );
+    const { result } = renderHook(() => useChat(thread, "agent"));
+    await act(async () => {
+      await result.current.loadHistory(thread);
+    });
+    // A 404 can never be retried away; surfacing the banner would leak onto
+    // whatever valid conversation is open, so it stays quiet.
+    expect(result.current.historyError).toBe(false);
+  });
+
+  it("keeps the banner clear when refreshing a deleted thread (404)", async () => {
+    chatStore.setHistoryPage(
+      thread,
+      [{ id: "old", role: "user", content: "keep me", timestamp: 1 }],
+      { hasMore: false, nextOffset: 0, nextCursor: null },
+    );
+    vi.spyOn(octopThreadsApi, "history").mockRejectedValue(
+      new ApiResponseError(404, null, null),
+    );
+    const { result } = renderHook(() => useChat(thread, "agent"));
+    await act(async () => {
+      await result.current.refreshHistory();
+    });
+    expect(result.current.historyError).toBe(false);
+    expect(chatStore.getSnapshot(thread).messages[0].content).toBe("keep me");
   });
 
   it("refetches a thread cached as empty so background turns show up", async () => {

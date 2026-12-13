@@ -45,6 +45,7 @@ import {
   readInflightTail,
 } from "../utils/inflightTranscriptCache";
 import { promoteAskUserToolMessage } from "../utils/pendingHitl";
+import { isNotFoundApiError } from "../../../utils/apiError";
 import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import {
   parseDecisionNotice,
@@ -1129,7 +1130,13 @@ export function useChat(
         // An empty live view still fetches history so the cached tail can be
         // spliced onto the persisted prefix instead of replacing it.
         attachAfterHistory(key, targetThreadId);
-        if (snap.messages.length > 0) return;
+        if (snap.messages.length > 0) {
+          // Hydrating from the cached page: clear any banner left by an
+          // earlier failed load (e.g. one that 404'd during a server restart)
+          // so it does not stick onto an otherwise-healthy conversation.
+          setHistoryError(false);
+          return;
+        }
       }
 
       // Never cancelStream here — load/hydrate must not stop a live server turn.
@@ -1220,8 +1227,12 @@ export function useChat(
           failedHistoryOperation.current = "initial";
           setHistoryError(true);
         }
-      } catch {
+      } catch (error) {
+        // A deleted agent/thread (HTTP 404) is not a retryable history
+        // failure — retrying can never succeed and the banner would stick
+        // onto whatever valid conversation is open. Treat it as "gone".
         if (
+          !isNotFoundApiError(error) &&
           loadGenRef.current === gen &&
           chatStore.isHistoryReadCurrent(key, epoch)
         ) {
@@ -1278,8 +1289,9 @@ export function useChat(
       });
       if (loadGenRef.current === gen) setHistoryError(false);
       return true;
-    } catch {
+    } catch (error) {
       if (
+        !isNotFoundApiError(error) &&
         loadGenRef.current === gen &&
         chatStore.isHistoryReadCurrent(key, epoch)
       ) {
@@ -1372,8 +1384,9 @@ export function useChat(
         );
         dropInflightCacheIfCaughtUp(key, latest);
         setHistoryError(false);
-      } catch {
+      } catch (error) {
         if (
+          !isNotFoundApiError(error) &&
           loadGenRef.current === gen &&
           chatStore.isHistoryReadCurrent(key, epoch)
         ) {

@@ -314,6 +314,51 @@ describe("TurnFileChangeCard", () => {
     ).not.toBeNull();
   });
 
+  it("bounds summary requests across parent re-renders with fresh message arrays", async () => {
+    checkpoints.turnSummary.mockResolvedValue({
+      files: [
+        {
+          path: "src/app.py",
+          added: 2,
+          removed: 0,
+          write_count: 1,
+          tool_names: [],
+        },
+      ],
+      additions: 2,
+      deletions: 0,
+      reverted: false,
+    });
+    const card = (msgs: ChatMessage[]) => (
+      <App>
+        <ChatFilePreviewProvider
+          openFilePreview={vi.fn()}
+          openGitChange={vi.fn()}
+          openTurnDiff={vi.fn()}
+          openKnowledgeCitation={vi.fn()}
+          threadId="th-1"
+        >
+          <TurnFileChangeCard
+            messages={msgs}
+            agentId="ag-1"
+            isLatestTurn
+            onOpenList={vi.fn()}
+          />
+        </ChatFilePreviewProvider>
+      </App>
+    );
+    const msgs = [writeMessage()];
+    const { rerender } = render(card(msgs));
+    await waitFor(() => expect(checkpoints.turnSummary).toHaveBeenCalled());
+    // The status/execution poll re-renders the message list with a fresh array
+    // on every tick — that must not re-probe the summary each time.
+    for (let i = 0; i < 20; i += 1) {
+      rerender(card([...msgs]));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checkpoints.turnSummary.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
   it("does not cache a failed summary and retries on remount", async () => {
     checkpoints.turnSummary.mockRejectedValue(new Error("500"));
     const { unmount } = renderCard([writeMessage()]);

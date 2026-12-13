@@ -23,8 +23,9 @@ def test_start_user_login_parses_device_flow(
         timeout_s: float = 30.0,
         cwd: str | None = None,
         stdin_text: str | None = None,
+        accept_events: tuple[str, ...] = (),
     ) -> str:
-        del timeout_s, cwd, stdin_text
+        del timeout_s, cwd, stdin_text, accept_events
         calls.append((list(argv), dict(env or {})))
         if argv[1:3] == ["config", "init"]:
             return "{}"
@@ -84,8 +85,9 @@ def test_complete_user_login_sets_default_as_user(
         timeout_s: float = 30.0,
         cwd: str | None = None,
         stdin_text: str | None = None,
+        accept_events: tuple[str, ...] = (),
     ) -> str:
-        del timeout_s, cwd, stdin_text, env
+        del timeout_s, cwd, stdin_text, env, accept_events
         calls.append(list(argv))
         if argv[1:3] == ["config", "init"]:
             return "{}"
@@ -125,6 +127,67 @@ def test_complete_user_login_sets_default_as_user(
     assert out["user_available"] is True
     assert out["search_docs_scope"] is True
     assert any(c[1:4] == ["config", "default-as", "user"] for c in calls)
+
+
+def test_complete_user_login_accepts_partial_scope_grant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+
+    def _fake_run(
+        argv: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        timeout_s: float = 30.0,
+        cwd: str | None = None,
+        stdin_text: str | None = None,
+        accept_events: tuple[str, ...] = (),
+    ) -> str:
+        del timeout_s, cwd, stdin_text, env
+        if argv[1:3] == ["config", "init"]:
+            return "{}"
+        if argv[1:3] == ["auth", "login"] and "--device-code" in argv:
+            seen["accept_events"] = accept_events
+            return json.dumps(
+                {
+                    "event": "authorization_complete",
+                    "user_open_id": "ou_x",
+                    "missing": ["vc:meeting.realtime:read"],
+                }
+            )
+        if argv[1:4] == ["config", "default-as", "user"]:
+            return "Default identity set to: user"
+        if argv[1:3] == ["auth", "status"]:
+            return json.dumps(
+                {
+                    "identity": "user",
+                    "defaultAs": "user",
+                    "identities": {
+                        "bot": {"available": True},
+                        "user": {"available": True, "status": "valid"},
+                    },
+                }
+            )
+        if argv[1:3] == ["auth", "check"]:
+            return json.dumps({"ok": True})
+        if argv[1:3] == ["config", "default-as"]:
+            return "ok"
+        raise AssertionError(argv)
+
+    monkeypatch.setattr(feishu_user_auth, "run_cli", _fake_run)
+    monkeypatch.setattr(feishu_creds, "run_cli", _fake_run)
+    monkeypatch.setattr(feishu_creds, "resolve_binary", lambda _n: fake_bin_path("lark-cli"))
+
+    out = feishu_user_auth.complete_user_device_login(
+        config_dir=tmp_path,
+        app_id="cli_x",
+        app_secret="sec",
+        device_code="DEVCODE",
+    )
+    assert seen["accept_events"] == ("authorization_complete",)
+    assert out["ok"] is True
+    assert out["default_as"] == "user"
+    assert out["user_available"] is True
 
 
 def test_ensure_feishu_respects_default_as_user(

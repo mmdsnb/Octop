@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from octop.infra.connectors.gateway import cli_dirs, cli_runner
+
+
+def test_run_cli_accepts_completed_login_event() -> None:
+    script = (
+        "import json,sys;"
+        'print(json.dumps({"event":"authorization_complete","user_open_id":"ou_x"}));'
+        "sys.exit(3)"
+    )
+    out = cli_runner.run_cli(
+        [sys.executable, "-c", script],
+        accept_events=("authorization_complete",),
+    )
+    assert json.loads(out)["event"] == "authorization_complete"
+
+
+def test_run_cli_rejects_unlisted_event() -> None:
+    script = 'import json,sys;print(json.dumps({"event":"authorization_complete"}));sys.exit(3)'
+    with pytest.raises(ValueError, match="authorization_complete"):
+        cli_runner.run_cli([sys.executable, "-c", script])
+    with pytest.raises(ValueError, match="authorization_complete"):
+        cli_runner.run_cli(
+            [sys.executable, "-c", script],
+            accept_events=("some_other_event",),
+        )
 
 
 def test_resolve_binary_missing_does_not_suggest_npm(

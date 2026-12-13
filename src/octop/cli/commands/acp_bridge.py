@@ -26,11 +26,13 @@ import acp
 import click
 import httpx
 import websockets
-from acp import Agent, RequestError
+from acp import AGENT_METHODS, Agent, RequestError
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
     CloseSessionResponse,
+    DeleteSessionRequest,
+    DeleteSessionResponse,
     Implementation,
     InitializeResponse,
     ListSessionsResponse,
@@ -41,8 +43,13 @@ from acp.schema import (
     PromptResponse,
     SessionCapabilities,
     SessionCloseCapabilities,
+    SessionConfigOptionBoolean,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
+    SessionDeleteCapabilities,
     SessionInfo,
     SessionListCapabilities,
+    SetSessionConfigOptionResponse,
     ToolCallUpdate,
     Usage,
 )
@@ -55,6 +62,19 @@ ACP_AGENT_META_KEY = "octop.agent"
 ACP_ERROR_META_KEY = "octop.error"
 HEARTBEAT_INTERVAL_SECONDS = 25.0
 CANCEL_WAIT_TIMEOUT_SECONDS = 3.0
+MODEL_CONFIG_ID = "model"
+
+
+class _DropMethodNotFoundTraceback(logging.Filter):
+    """Silence `Background task failed` tracebacks for -32601 replies.
+
+    The JSON-RPC error already reached the client; the SDK's traceback only
+    pollutes stderr for probing clients that ask for unsupported methods.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (isinstance(exc, RequestError) and exc.code == -32601)
 
 
 def _strip_bearer(raw: str | None) -> str | None:
@@ -435,6 +455,12 @@ class OctopClient:
         data = resp.json()
         return data if isinstance(data, dict) else {"messages": []}
 
+    async def delete_thread(self, agent_id: str, thread_id: str) -> None:
+        await self.request(
+            "DELETE",
+            f"/api/agents/{quote(agent_id, safe='')}/threads/{quote(thread_id, safe='')}",
+        )
+
     async def upload_attachment(
         self,
         agent_id: str,
@@ -813,6 +839,27 @@ class _ActivePromptState:
     ws: ClientConnection | None = None
 
 
+def _install_session_delete_route(conn: Any, agent: Any) -> bool:
+    """Expose `session/delete` until the ACP SDK's `build_agent_router` registers it."""
+    router = getattr(getattr(conn, "_conn", None), "_handler", None)
+    routes = getattr(router, "_requests", None)
+    if router is None or not isinstance(routes, dict):
+        return False
+    if AGENT_METHODS["session_delete"] in routes:
+        return True
+    try:
+        router.route_request(
+            AGENT_METHODS["session_delete"],
+            DeleteSessionRequest,
+            agent,
+            "delete_session",
+        )
+        return True
+    except Exception:
+        logger.debug("session/delete route not installed", exc_info=True)
+        return False
+
+
 class OctopBridgeACPAgent:
     """ACP Agent implementation backed by a remote/local Octop HTTP + WS instance."""
 
@@ -831,11 +878,32 @@ class OctopBridgeACPAgent:
         self._hitl_mode = hitl_mode
         self._replay_history = replay_history
         self._conn: Any = None
+        self._session_delete_supported = False
         self._sessions: dict[str, dict[str, Any]] = {}
         self._active_prompts: dict[str, _ActivePromptState] = {}
 
     def on_connect(self, conn: Any) -> None:
         self._conn = conn
+        self._session_delete_supported = _install_session_delete_route(conn, self)
+
+    def _model_config_options(
+        self,
+    ) -> list[SessionConfigOptionSelect | SessionConfigOptionBoolean]:
+        return [
+            SessionConfigOptionSelect(
+                id=MODEL_CONFIG_ID,
+                name="Model",
+                category="model",
+                type="select",
+                current_value=self._agent_id,
+                options=[
+                    SessionConfigSelectOption(
+                        value=self._agent_id,
+                        name=f"octop-{self._agent_id}",
+                    )
+                ],
+            )
+        ]
 
     async def initialize(
         self,
@@ -862,6 +930,7 @@ class OctopBridgeACPAgent:
                 session_capabilities=SessionCapabilities(
                     list=SessionListCapabilities(),
                     close=SessionCloseCapabilities(),
+                    delete=SessionDeleteCapabilities() if self._session_delete_supported else None,
                 ),
             ),
             agent_info=Implementation(
@@ -882,6 +951,7 @@ class OctopBridgeACPAgent:
         logger.info("ACP new_session: agent=%s thread=%s cwd=%s", self._agent_id, thread_id, cwd)
         return NewSessionResponse(
             session_id=thread_id,
+            config_options=self._model_config_options(),
             field_meta={ACP_AGENT_META_KEY: self._agent_id},
         )
 
@@ -930,7 +1000,10 @@ class OctopBridgeACPAgent:
             if isinstance(messages, list):
                 await self._replay_messages(session_id, messages)
 
-        return LoadSessionResponse(field_meta={ACP_AGENT_META_KEY: self._agent_id})
+        return LoadSessionResponse(
+            config_options=self._model_config_options(),
+            field_meta={ACP_AGENT_META_KEY: self._agent_id},
+        )
 
     async def close_session(self, session_id: str, **kwargs: Any) -> CloseSessionResponse:
         del kwargs
@@ -939,6 +1012,40 @@ class OctopBridgeACPAgent:
             await self.cancel(session_id)
         self._sessions.pop(session_id, None)
         return CloseSessionResponse()
+
+    async def delete_session(self, session_id: str, **kwargs: Any) -> DeleteSessionResponse:
+        del kwargs
+        logger.info("ACP delete_session: session=%s", session_id)
+        if session_id in self._active_prompts:
+            await self.cancel(session_id)
+        self._sessions.pop(session_id, None)
+        deadline = asyncio.get_running_loop().time() + CANCEL_WAIT_TIMEOUT_SECONDS
+        while True:
+            try:
+                await self._client.delete_thread(self._agent_id, session_id)
+                return DeleteSessionResponse()
+            except OctopHttpError as exc:
+                # 409 = THREAD_TURN_ACTIVE: give a just-cancelled turn a moment to wind down.
+                if exc.status_code != 409 or asyncio.get_running_loop().time() >= deadline:
+                    raise self._map_http_error(exc, resource=session_id) from exc
+            await asyncio.sleep(0.2)
+
+    async def set_config_option(
+        self,
+        config_id: str,
+        session_id: str,
+        value: str | bool,
+        **kwargs: Any,
+    ) -> SetSessionConfigOptionResponse:
+        del kwargs
+        if config_id != MODEL_CONFIG_ID or value != self._agent_id:
+            raise RequestError.invalid_params({"configId": config_id, "value": value})
+        logger.debug(
+            "ACP set_config_option: session=%s model=%s (single-expert bridge)",
+            session_id,
+            value,
+        )
+        return SetSessionConfigOptionResponse(config_options=self._model_config_options())
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         del kwargs
@@ -1435,6 +1542,11 @@ async def _run_acp_bridge(
         stream=sys.stderr,
         force=True,
     )
+    drop_filter = _DropMethodNotFoundTraceback()
+    root_logger = logging.getLogger()
+    root_logger.addFilter(drop_filter)
+    for handler in root_logger.handlers:
+        handler.addFilter(drop_filter)
     client = OctopClient(
         base_url=base_url,
         token=token,

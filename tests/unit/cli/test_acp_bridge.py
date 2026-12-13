@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -22,7 +23,7 @@ from acp import Client
 from acp.schema import AllowedOutcome, RequestPermissionResponse
 from click.testing import CliRunner
 from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from octop.cli.commands import acp_bridge as bridge
 from octop.cli.main import cli
@@ -102,6 +103,26 @@ def test_resolve_credentials_strip_bearer_and_token_file(tmp_path: Path) -> None
         is None
     )
     assert bridge._read_token_file(str(token_file)) == "file-jwt-123"
+
+
+def test_method_not_found_traceback_filter() -> None:
+    flt = bridge._DropMethodNotFoundTraceback()
+
+    def _record(exc: BaseException) -> logging.LogRecord:
+        return logging.LogRecord(
+            "acp.connection",
+            logging.ERROR,
+            __file__,
+            1,
+            "Background task failed",
+            (),
+            (type(exc), exc, exc.__traceback__),
+        )
+
+    missing = bridge.RequestError.method_not_found("session/delete")
+    assert flt.filter(_record(missing)) is False
+    internal = bridge.RequestError.internal_error({"detail": "boom"})
+    assert flt.filter(_record(internal)) is True
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +267,7 @@ class _FakeOctopServerState:
         self.rest_cancellations: list[str] = []
         self.uploaded_files: list[dict[str, Any]] = []
         self.hitl_resumes: list[dict[str, Any]] = []
+        self.deleted_threads: list[str] = []
         self.renew_header_token: str | None = None
         self.threads: dict[str, dict[str, Any]] = {
             "thr_existing": {
@@ -364,6 +386,18 @@ def _build_fake_octop_app(state: _FakeOctopServerState) -> FastAPI:
         if row is None:
             raise HTTPException(status_code=404, detail="thread not found")
         return _maybe_add_renew(JSONResponse({"thread_id": thread_id, "messages": row["messages"]}))
+
+    @app.delete("/api/agents/{agent_id}/threads/{thread_id}", status_code=204)
+    async def delete_thread(
+        agent_id: str, thread_id: str, authorization: str | None = Header(default=None)
+    ) -> Response:
+        del agent_id
+        _require_bearer(authorization)
+        if thread_id not in state.threads:
+            raise HTTPException(status_code=404, detail="thread not found")
+        state.threads.pop(thread_id)
+        state.deleted_threads.append(thread_id)
+        return Response(status_code=204)
 
     @app.post("/api/agents/{agent_id}/upload")
     async def upload_file(agent_id: str, request: Request) -> JSONResponse:
@@ -700,18 +734,31 @@ async def test_stdio_e2e_full_lifecycle(
         assert init_resp.agent_capabilities.session_capabilities is not None
         assert init_resp.agent_capabilities.session_capabilities.list is not None
         assert init_resp.agent_capabilities.session_capabilities.close is not None
+        assert init_resp.agent_capabilities.session_capabilities.delete is not None
 
         new_resp = await conn.new_session(cwd=cwd_str)
         sid = new_resp.session_id
         assert sid == "thr_1"
         assert state.created_threads[-1]["rebind"] is False
 
+        model_options = [opt for opt in (new_resp.config_options or []) if opt.category == "model"]
+        assert len(model_options) == 1
+        assert model_options[0].id == "model"
+        assert model_options[0].current_value == "ERJHCH"
+        assert [(o.value, o.name) for o in model_options[0].options] == [("ERJHCH", "octop-ERJHCH")]
+
+        cfg_resp = await conn.set_config_option(config_id="model", session_id=sid, value="ERJHCH")
+        cfg_models = [opt for opt in (cfg_resp.config_options or []) if opt.category == "model"]
+        assert cfg_models and cfg_models[0].current_value == "ERJHCH"
+
         list_resp = await conn.list_sessions(cwd=cwd_str)
         listed_ids = {s.session_id for s in list_resp.sessions}
         assert {"thr_existing", sid} <= listed_ids
 
         client.updates.clear()
-        await conn.load_session(cwd=cwd_str, session_id="thr_existing")
+        load_resp = await conn.load_session(cwd=cwd_str, session_id="thr_existing")
+        load_models = [opt for opt in (load_resp.config_options or []) if opt.category == "model"]
+        assert load_models and load_models[0].current_value == "ERJHCH"
         for _ in range(20):
             if len(client.updates) >= 5:
                 break
@@ -722,6 +769,15 @@ async def test_stdio_e2e_full_lifecycle(
         assert "agent_message_chunk" in replayed_kinds
         assert "tool_call" in replayed_kinds
         assert "tool_call_update" in replayed_kinds
+
+        extra_resp = await conn.new_session(cwd=cwd_str)
+        extra_sid = extra_resp.session_id
+        assert extra_sid in state.threads
+        # ACP SDK 0.11.0 has no client helper for session/delete yet; send it raw.
+        delete_result = await conn._conn.send_request("session/delete", {"sessionId": extra_sid})
+        assert delete_result == {}
+        assert state.deleted_threads == [extra_sid]
+        assert extra_sid not in state.threads
 
         client.updates.clear()
         rich_resp = await conn.prompt(

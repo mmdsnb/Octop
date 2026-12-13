@@ -82,6 +82,7 @@ def complete_user_device_login(
         [binary, "auth", "login", "--device-code", code, "--json"],
         env=env,
         timeout_s=120.0,
+        accept_events=("authorization_complete",),
     )
     run_cli([binary, "config", "default-as", "user"], env=env, timeout_s=30.0)
     status = read_auth_status(binary=binary, env=env)

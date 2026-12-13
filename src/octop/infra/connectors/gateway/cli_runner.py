@@ -30,8 +30,14 @@ def run_cli(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     cwd: str | None = None,
     stdin_text: str | None = None,
+    accept_events: tuple[str, ...] = (),
 ) -> str:
-    """Run argv; return stdout on success. Raise ValueError on failure."""
+    """Run argv; return stdout on success. Raise ValueError on failure.
+
+    ``accept_events``: a non-zero exit whose stdout JSON carries one of these
+    ``event`` values counts as success. lark-cli exits 3 (ExitAuth) after a
+    completed login when some requested scopes were not granted.
+    """
     if not argv:
         raise ValueError("CLI argv is empty")
     try:
@@ -55,11 +61,16 @@ def run_cli(
     if completed.returncode == 0:
         return stdout or "{}"
 
+    if accept_events:
+        payload = _parse_json_object(stdout)
+        if payload is not None and str(payload.get("event") or "") in accept_events:
+            return stdout
+
     raise ValueError(_format_cli_error(completed.returncode, stdout, stderr))
 
 
 def _format_cli_error(returncode: int, stdout: str, stderr: str) -> str:
-    payload = _parse_error_payload(stderr) or _parse_error_payload(stdout)
+    payload = _parse_json_object(stderr) or _parse_json_object(stdout)
     if payload is not None:
         message = str(payload.get("message") or payload.get("msg") or "").strip()
         hint = str(payload.get("hint") or "").strip()
@@ -85,7 +96,7 @@ def _format_cli_error(returncode: int, stdout: str, stderr: str) -> str:
     return raw
 
 
-def _parse_error_payload(text: str) -> dict[str, Any] | None:
+def _parse_json_object(text: str) -> dict[str, Any] | None:
     raw = text.strip()
     if not raw.startswith("{"):
         return None
